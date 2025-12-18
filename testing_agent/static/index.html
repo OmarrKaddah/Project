@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Web Testing Agent</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="title">Web Testing Agent</div>
+        <div class="subtitle">Explore → Design → Implement → Verify (Human-in-the-Loop)</div>
+      </header>
+
+      <main class="grid">
+        <section class="panel">
+          <div class="panel-title">Controls</div>
+          <div class="row">
+            <label class="label" for="url">URL</label>
+            <input id="url" class="input" placeholder="https://example.com" />
+          </div>
+          <div class="buttons">
+            <button id="btnExplore" class="btn primary">Explore</button>
+            <button id="btnDesign" class="btn">Design</button>
+            <button id="btnImplement" class="btn">Implement</button>
+            <button id="btnVerify" class="btn">Verify</button>
+            <button id="btnReset" class="btn danger">Reset</button>
+          </div>
+
+          <div class="panel-title">Metrics</div>
+          <div class="metrics">
+            <div>Avg response time: <span id="avgRt">—</span></div>
+            <div>Avg tokens: <span id="avgTokens">—</span></div>
+            <div>Iterations: <span id="iters">—</span></div>
+          </div>
+          <div class="panel-title">Recent iterations</div>
+          <div class="mini-table-wrap">
+            <table class="mini-table">
+              <thead>
+                <tr><th>Phase</th><th>ms</th><th>tok</th></tr>
+              </thead>
+              <tbody id="recentRows"></tbody>
+            </table>
+          </div>
+          <div class="muted">Full dashboard: <a href="/metrics" target="_blank" rel="noreferrer">/metrics</a></div>
+
+          <div class="panel-title">Test plan (editable JSON)</div>
+          <div class="panel-title">Coverage (test cases)</div>
+          <div class="mini-table-wrap" style="margin-bottom: 10px;">
+            <table class="mini-table">
+              <thead>
+                <tr><th>ID</th><th>Name</th><th>Steps</th></tr>
+              </thead>
+              <tbody id="caseRows"></tbody>
+            </table>
+          </div>
+          <textarea id="plan" class="textarea" spellcheck="false" placeholder="Run Design to populate..."></textarea>
+          <div class="buttons">
+            <button id="btnSavePlan" class="btn">Update plan</button>
+          </div>
+        </section>
+
+        <section class="panel chat">
+          <div class="panel-title">Chat</div>
+          <div id="messages" class="messages"></div>
+          <div class="composer">
+            <input id="chatInput" class="input" placeholder="Ask the agent or give feedback (e.g., 'Add negative tests')..." />
+            <button id="btnSend" class="btn primary">Send</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title">Live browser view</div>
+          <div class="live-wrap">
+            <img id="liveView" class="live" alt="Live browser screenshot (updates during Explore/Verify)" />
+          </div>
+          <div class="panel-title">Agent output</div>
+          <pre id="output" class="pre"></pre>
+          <div class="panel-title">Action log</div>
+          <pre id="actions" class="pre"></pre>
+        </section>
+      </main>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>
