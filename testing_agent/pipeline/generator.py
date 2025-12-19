@@ -5,12 +5,53 @@ from typing import Any, Dict, List
 
 
 def generate_playwright_pytest(*, plan: Dict[str, Any], out_dir: Path) -> Path:
+    """Generate Playwright+Python test code with validation comments."""
     out_dir.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%Y%m%d_%H%M%S")
     file_path = out_dir / f"test_generated_{ts}.py"
+    
+    # Add validation report as comment in generated code
     code = _render_pytest(plan=plan)
-    file_path.write_text(code, encoding="utf-8")
+    validation_report = _generate_validation_report(plan)
+    
+    # Prepend validation report
+    full_code = f'"""\nGenerated Test Suite\n{validation_report}\n"""\n\n{code}'
+    
+    file_path.write_text(full_code, encoding="utf-8")
     return file_path
+
+
+def _generate_validation_report(plan: Dict[str, Any]) -> str:
+    """Generate a validation report for the test plan."""
+    lines = [
+        f"Timestamp: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"Target URL: {plan.get('url', 'N/A')}",
+        f"Test Cases: {len(plan.get('cases', []))}",
+        "",
+        "Locator Strategy Validation:",
+    ]
+    
+    # Analyze locator strategies used
+    locator_stats = {"testid": 0, "css": 0, "text": 0, "label": 0, "role": 0, "other": 0}
+    total_steps = 0
+    
+    for case in plan.get("cases", []):
+        for step in case.get("steps", []):
+            if step.get("locator"):
+                total_steps += 1
+                kind = step["locator"].get("kind", "other")
+                locator_stats[kind] = locator_stats.get(kind, 0) + 1
+    
+    for kind, count in sorted(locator_stats.items(), key=lambda x: x[1], reverse=True):
+        if count > 0:
+            pct = (count / total_steps * 100) if total_steps > 0 else 0
+            lines.append(f"  - {kind}: {count} ({pct:.1f}%)")
+    
+    lines.append("")
+    lines.append("Note: This code was generated with best-effort locator selection.")
+    lines.append("Run verification phase to validate actual execution on live site.")
+    
+    return "\n".join(lines)
 
 
 def _render_pytest(*, plan: Dict[str, Any]) -> str:

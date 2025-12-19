@@ -1,98 +1,217 @@
 const ws = new WebSocket(`ws://${location.host}/ws`);
 
-const messagesEl = document.getElementById("messages");
-const outputEl = document.getElementById("output");
-const actionsEl = document.getElementById("actions");
-const planEl = document.getElementById("plan");
+const chatLog = document.getElementById("chat-log");
+const chatForm = document.getElementById("chat-form");
+const chatInput = document.getElementById("chat-input");
+const urlInput = document.getElementById("url-input");
+const screenshot = document.getElementById("screenshot");
+const artifacts = document.getElementById("artifacts");
+const actionLog = document.getElementById("action-log");
+const planEditor = document.getElementById("plan-editor");
+const metricRt = document.getElementById("metric-rt");
+const metricTokens = document.getElementById("metric-tokens");
+const statusPill = document.getElementById("status-pill");
+const llmProvider = document.getElementById("llm-provider");
 
-const avgRtEl = document.getElementById("avgRt");
-const avgTokensEl = document.getElementById("avgTokens");
-const itersEl = document.getElementById("iters");
-const recentRowsEl = document.getElementById("recentRows");
-const liveViewEl = document.getElementById("liveView");
-const caseRowsEl = document.getElementById("caseRows");
+const exploreBtn = document.getElementById("explore-btn");
+const designBtn = document.getElementById("design-btn");
+const implementBtn = document.getElementById("implement-btn");
+const verifyBtn = document.getElementById("verify-btn");
+const resetBtn = document.getElementById("reset-btn");
+const savePlanBtn = document.getElementById("save-plan-btn");
+
+const controlButtons = [exploreBtn, designBtn, implementBtn, verifyBtn, resetBtn];
 
 let sessionId = null;
+let lastKnownTokens = 0; // Track last known token count to prevent reset to 0
 
-function addMessage(role, text) {
-  const div = document.createElement("div");
-  div.className = `msg ${role}`;
-  div.innerHTML = `<div class="meta">${role}</div><div class="text"></div>`;
-  div.querySelector(".text").textContent = text;
-  messagesEl.appendChild(div);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+function appendMessage(role, text) {
+  const el = document.createElement("div");
+  el.className = `chat-entry ${role}`;
+  el.textContent = text;
+  chatLog.appendChild(el);
+  chatLog.scrollTop = chatLog.scrollHeight;
 }
 
-function setOutput(obj) {
-  outputEl.textContent = typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
+function showTyping() {
+  const el = document.createElement("div");
+  el.className = "chat-entry agent typing";
+  el.id = "typing-indicator";
+  el.textContent = "Thinking...";
+  chatLog.appendChild(el);
+  chatLog.scrollTop = chatLog.scrollHeight;
 }
 
-function renderCasesFromPlan(plan) {
-  caseRowsEl.innerHTML = "";
-  const cases = (plan && plan.cases) || [];
-  cases.forEach((c) => {
-    const tr = document.createElement("tr");
-    const steps = (c.steps || []).length;
-    tr.innerHTML = `<td>${c.id || ""}</td><td>${c.name || ""}</td><td>${steps}</td>`;
-    caseRowsEl.appendChild(tr);
-  });
+function hideTyping() {
+  const el = document.getElementById("typing-indicator");
+  if (el) el.remove();
+}
+
+function setBusy(text = "Working...") {
+  statusPill.textContent = text;
+  statusPill.classList.add("busy");
+  controlButtons.forEach((btn) => (btn.disabled = true));
+}
+
+function setIdle(text = "Idle") {
+  statusPill.textContent = text;
+  statusPill.classList.remove("busy");
+  controlButtons.forEach((btn) => (btn.disabled = false));
 }
 
 function appendAction(line) {
-  actionsEl.textContent += (actionsEl.textContent ? "\n" : "") + line;
-  actionsEl.scrollTop = actionsEl.scrollHeight;
+  actionLog.textContent += (actionLog.textContent === "Ready..." ? "" : "\n") + line;
+  if (actionLog.textContent.startsWith("Ready...")) {
+    actionLog.textContent = actionLog.textContent.replace("Ready...\n", "");
+  }
+  actionLog.scrollTop = actionLog.scrollHeight;
 }
 
-function setMetrics(m) {
+function updateMetrics(m) {
   if (!m) return;
-  avgRtEl.textContent = m.avg_response_time_ms != null ? `${m.avg_response_time_ms.toFixed(0)} ms` : "—";
-  avgTokensEl.textContent = m.avg_tokens_total != null ? `${m.avg_tokens_total.toFixed(0)}` : "—";
-  itersEl.textContent = m.iterations != null ? `${m.iterations}` : "—";
-  recentRowsEl.innerHTML = "";
-  (m.recent || []).slice().reverse().forEach((r) => {
-    const tr = document.createElement("tr");
-    const ms = r.duration_ms != null ? `${Math.round(r.duration_ms)}` : "";
-    const tok = r.tokens_total != null ? `${r.tokens_total}` : "";
-    tr.innerHTML = `<td>${r.phase || ""}</td><td>${ms}</td><td>${tok}</td>`;
-    recentRowsEl.appendChild(tr);
-  });
+  
+  // Debug: log metrics to console
+  console.log("Metrics received:", m);
+  
+  const avgRt = m.avg_response_time_ms != null ? m.avg_response_time_ms.toFixed(0) : "—";
+  
+  // Find most recent run with tokens > 0
+  let tokDisplay = lastKnownTokens; // Start with last known value
+  if (m.recent && m.recent.length > 0) {
+    console.log("Recent runs:", m.recent);
+    // Search backwards for first run with tokens
+    for (let i = m.recent.length - 1; i >= 0; i--) {
+      const run = m.recent[i];
+      if (run && run.tokens_total && run.tokens_total > 0) {
+        tokDisplay = run.tokens_total;
+        lastKnownTokens = tokDisplay; // Remember this value
+        console.log("Found tokens:", tokDisplay, "from run:", run);
+        break;
+      }
+    }
+  }
+  
+  console.log("Updating UI - Tokens:", tokDisplay);
+  metricRt.textContent = `Avg RT: ${avgRt} ms`;
+  metricTokens.textContent = `Tokens: ${tokDisplay}`;
+  console.log("metricTokens element:", metricTokens, "New text:", metricTokens.textContent);
 }
 
-function setLiveScreenshot(url) {
+function setScreenshot(url) {
   if (!url) return;
+  screenshot.innerHTML = "";
+  const img = document.createElement("img");
   const sep = url.includes("?") ? "&" : "?";
-  liveViewEl.src = `${url}${sep}t=${Date.now()}`;
+  img.src = `${url}${sep}t=${Date.now()}`;
+  img.alt = "Page screenshot";
+  img.style.maxWidth = "100%";
+  img.style.borderRadius = "8px";
+  screenshot.appendChild(img);
 }
+
+function updateArtifacts(output) {
+  if (!output) {
+    artifacts.textContent = "No artifacts yet.";
+    return;
+  }
+  
+  const lines = [];
+  if (output.url) lines.push(`URL: ${output.url}`);
+  if (output.title) lines.push(`Title: ${output.title}`);
+  if (output.elements) lines.push(`Elements: ${output.elements.length}`);
+  
+  // Show locator catalog summary
+  if (output.locator_catalog) {
+    const cat = output.locator_catalog;
+    lines.push(`\nLocator Confidence:`);
+    lines.push(`  High: ${cat.high_confidence_count}`);
+    lines.push(`  Medium: ${cat.medium_confidence_count}`);
+    lines.push(`  Low: ${cat.low_confidence_count}`);
+  }
+  
+  // Show discovered flows
+  if (output.flows) {
+    if (output.flows.forms && output.flows.forms.length > 0) {
+      lines.push(`\nForms Discovered: ${output.flows.forms.length}`);
+    }
+    if (output.flows.navigation && output.flows.navigation.length > 0) {
+      lines.push(`Navigation Areas: ${output.flows.navigation.length}`);
+    }
+  }
+  
+  // Show test plan with coverage
+  if (output.cases) {
+    lines.push(`\nTest Cases: ${output.cases.length}`);
+  }
+  
+  if (output.coverage) {
+    const cov = output.coverage;
+    lines.push(`\nCoverage Analysis:`);
+    lines.push(`  Total Elements: ${cov.total_elements}`);
+    lines.push(`  Covered: ${cov.covered_count} (${cov.coverage_percentage}%)`);
+    lines.push(`  Uncovered: ${cov.uncovered_count}`);
+    if (cov.uncovered_by_type && Object.keys(cov.uncovered_by_type).length > 0) {
+      lines.push(`  Uncovered by type:`);
+      for (const [type, elems] of Object.entries(cov.uncovered_by_type)) {
+        lines.push(`    ${type}: ${elems.length}`);
+      }
+    }
+  }
+  
+  if (output.generated_test_file) lines.push(`\nGenerated: ${output.generated_test_file}`);
+  if (output.status) lines.push(`\nVerification Status: ${output.status}`);
+  if (output.artifacts_dir) lines.push(`Artifacts: ${output.artifacts_dir}`);
+  
+  artifacts.textContent = lines.length > 0 ? lines.join("\n") : "No artifacts yet.";
+}
+
 
 ws.onmessage = (ev) => {
   const msg = JSON.parse(ev.data);
+  
   if (msg.type === "session") {
     sessionId = msg.session_id;
-    addMessage("assistant", `Session ready: ${sessionId}`);
+    appendMessage("agent", `Session ready: ${sessionId}`);
+    // Request session info to get LLM provider
+    ws.send(JSON.stringify({ type: "get_session_info" }));
     return;
   }
+  
+  if (msg.type === "session_info") {
+    const provider = msg.llm_provider || "unknown";
+    const model = msg.llm_model || "";
+    llmProvider.textContent = `LLM: ${provider}${model ? ` (${model})` : ""}`;
+    llmProvider.title = provider === "mock" ? "Using offline mock provider (no LLM)" : `Provider: ${provider}, Model: ${model}`;
+    return;
+  }
+  
   if (msg.type === "event") {
     if (msg.event === "action") appendAction(msg.message);
-    if (msg.event === "metrics") setMetrics(msg.metrics);
-    if (msg.event === "screenshot") setLiveScreenshot(msg.url);
+    if (msg.event === "metrics") updateMetrics(msg.metrics);
+    if (msg.event === "screenshot") setScreenshot(msg.url);
     return;
   }
+  
   if (msg.type === "assistant") {
-    addMessage("assistant", msg.message || "");
-    if (msg.output) setOutput(msg.output);
+    hideTyping();
+    appendMessage("agent", msg.message || "");
+    if (msg.output) updateArtifacts(msg.output);
     if (msg.plan_json) {
-      planEl.value = JSON.stringify(msg.plan_json, null, 2);
-      renderCasesFromPlan(msg.plan_json);
+      planEditor.value = JSON.stringify(msg.plan_json, null, 2);
     }
-    if (msg.metrics) setMetrics(msg.metrics);
+    if (msg.metrics) updateMetrics(msg.metrics);
+    setIdle();
   }
+  
   if (msg.type === "error") {
-    addMessage("assistant", `Error: ${msg.message}`);
+    hideTyping();
+    appendMessage("agent", `Error: ${msg.message}`);
+    setIdle();
   }
 };
 
 function sendCommand(command, payload = {}) {
-  actionsEl.textContent = "";
+  actionLog.textContent = "Ready...";
   ws.send(JSON.stringify({ type: "command", command, ...payload }));
 }
 
@@ -100,47 +219,68 @@ function sendChat(text) {
   ws.send(JSON.stringify({ type: "chat", text }));
 }
 
-document.getElementById("btnExplore").onclick = () => {
-  const url = document.getElementById("url").value.trim();
-  if (!url) return;
-  addMessage("user", `Explore ${url}`);
-  sendCommand("explore", { url });
-};
-document.getElementById("btnDesign").onclick = () => {
-  addMessage("user", "Design tests");
-  sendCommand("design");
-};
-document.getElementById("btnImplement").onclick = () => {
-  addMessage("user", "Implement (generate code)");
-  sendCommand("implement");
-};
-document.getElementById("btnVerify").onclick = () => {
-  addMessage("user", "Verify");
-  sendCommand("verify");
-};
-document.getElementById("btnReset").onclick = () => {
-  addMessage("user", "Reset");
-  sendCommand("reset");
-};
-document.getElementById("btnSavePlan").onclick = () => {
-  try {
-    const json = JSON.parse(planEl.value);
-    addMessage("user", "Updated plan");
-    sendCommand("set_plan", { plan_json: json });
-    renderCasesFromPlan(json);
-  } catch (e) {
-    addMessage("assistant", "Plan JSON is invalid; fix it and try again.");
-  }
-};
-
-document.getElementById("btnSend").onclick = () => {
-  const input = document.getElementById("chatInput");
-  const text = input.value.trim();
+chatForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = chatInput.value.trim();
   if (!text) return;
-  input.value = "";
-  addMessage("user", text);
+  appendMessage("user", text);
+  chatInput.value = "";
+  showTyping();
+  setBusy("Chatting...");
   sendChat(text);
-};
-document.getElementById("chatInput").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") document.getElementById("btnSend").click();
 });
+
+exploreBtn.addEventListener("click", () => {
+  const url = urlInput.value.trim();
+  if (!url) {
+    appendMessage("agent", "Enter a URL first.");
+    return;
+  }
+  appendMessage("user", `Explore ${url}`);
+  showTyping();
+  setBusy("Exploring...");
+  sendCommand("explore", { url });
+});
+
+designBtn.addEventListener("click", () => {
+  appendMessage("user", "Design tests");
+  showTyping();
+  setBusy("Designing tests...");
+  sendCommand("design");
+});
+
+implementBtn.addEventListener("click", () => {
+  appendMessage("user", "Implement (generate code)");
+  showTyping();
+  setBusy("Generating code...");
+  sendCommand("implement");
+});
+
+verifyBtn.addEventListener("click", () => {
+  appendMessage("user", "Verify");
+  showTyping();
+  setBusy("Verifying...");
+  sendCommand("verify");
+});
+
+resetBtn.addEventListener("click", () => {
+  appendMessage("user", "Reset");
+  setBusy("Resetting...");
+  sendCommand("reset");
+  planEditor.value = "";
+  screenshot.innerHTML = "Waiting for exploration...";
+  artifacts.textContent = "No artifacts yet.";
+  actionLog.textContent = "Ready...";
+});
+
+savePlanBtn.addEventListener("click", () => {
+  try {
+    const json = JSON.parse(planEditor.value);
+    appendMessage("user", "Updated plan");
+    sendCommand("set_plan", { plan_json: json });
+  } catch (e) {
+    appendMessage("agent", "Plan JSON is invalid; fix it and try again.");
+  }
+});
+
+appendMessage("agent", "Session initializing. Paste a URL and click Explore to begin.");

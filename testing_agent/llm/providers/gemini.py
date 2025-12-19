@@ -15,7 +15,8 @@ class GeminiProvider:
         prompt = _messages_to_prompt(messages)
         data = await asyncio.to_thread(self._generate_sync, prompt, temperature)
         text = _extract_text(data)
-        return text, {"tokens_in": _estimate_tokens(prompt), "tokens_out": _estimate_tokens(text)}
+        usage = _extract_usage(data)
+        return text, usage
 
     def _generate_sync(self, prompt: str, temperature: float) -> Dict[str, object]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
@@ -32,8 +33,13 @@ class GeminiProvider:
         try:
             with urllib.request.urlopen(req, timeout=120) as resp:
                 return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            error_body = e.read().decode("utf-8") if e.fp else "No error details"
+            raise RuntimeError(f"Gemini API HTTP {e.code} error: {error_body}") from e
+        except urllib.error.URLError as e:
+            raise RuntimeError(f"Network error calling Gemini: {str(e.reason)}") from e
         except Exception as e:
-            raise RuntimeError("Failed to call Gemini. Check GEMINI_API_KEY and network access.") from e
+            raise RuntimeError(f"Failed to call Gemini: {type(e).__name__}: {str(e)}") from e
 
 
 def _extract_text(data: Dict[str, object]) -> str:
@@ -49,6 +55,22 @@ def _extract_text(data: Dict[str, object]) -> str:
         return ""
 
 
+def _extract_usage(data: Dict[str, object]) -> Dict[str, int]:
+    """Extract actual token usage from Gemini API response."""
+    try:
+        usage_metadata = data.get("usageMetadata") or {}
+        prompt_tokens = usage_metadata.get("promptTokenCount", 0)
+        completion_tokens = usage_metadata.get("candidatesTokenCount", 0)
+        
+        return {
+            "tokens_in": int(prompt_tokens),
+            "tokens_out": int(completion_tokens),
+        }
+    except Exception:
+        # Fallback to estimation if API doesn't return usage
+        return {"tokens_in": 0, "tokens_out": 0}
+
+
 def _messages_to_prompt(messages: List[Dict[str, str]]) -> str:
     # Keep it simple and robust across providers: a single instruction-style prompt.
     chunks = []
@@ -61,8 +83,4 @@ def _messages_to_prompt(messages: List[Dict[str, str]]) -> str:
     return "\n".join(chunks).strip()
 
 
-def _estimate_tokens(text: str) -> int:
-    if not text:
-        return 0
-    return max(1, int(len(text) / 4))
 

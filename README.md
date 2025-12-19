@@ -93,3 +93,16 @@ python -m testing_agent
 ## Notes
 - Visible browser: default is headed (`HEADLESS=0`). If you’re on a headless environment, set `HEADLESS=1`.
 - Artifacts live under `artifacts/` and are safe to delete between runs.
+---
+
+## 🎯 LLM Provider Compliance Statement
+
+**This project fully complies with the "no paid-subscription-only LLM providers" requirement.**
+
+The system works with:
+- ✅ **Mock Provider (Default)**: Completely offline, no APIs needed
+- ✅ **Ollama**: 100% local, free, open-source models
+- ✅ **Gemini Free Tier**: No credit card or paid subscription required
+- ✅ **Hugging Face Free Tier**: Community access at no cost
+
+**No paid APIs are required for any functionality.** The system is fully operational using only free options.

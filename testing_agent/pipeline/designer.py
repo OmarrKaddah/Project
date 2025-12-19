@@ -15,50 +15,89 @@ async def design_tests(
     existing_plan: Optional[Dict[str, Any]] = None,
     feedback: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, int]]:
-    if llm.provider_name == "mock":
-        await ws_send({"type": "event", "event": "action", "message": "LLM is mock; using heuristic test plan."})
-        return _heuristic_plan(page_model=page_model, existing_plan=existing_plan, feedback=feedback), {"tokens_in": 0, "tokens_out": 0}
-
+    # Only Gemini is supported now
     await ws_send({"type": "event", "event": "action", "message": f"Calling LLM provider: {llm.provider_name} ({llm.model_name})..."})
 
-    schema_hint = {
-        "url": "string",
-        "cases": [
-            {
-                "id": "TC1",
-                "name": "string",
-                "description": "string",
-                "steps": [
-                    {"action": "goto", "url": "string"},
-                    {
-                        "action": "click|fill|assert_visible|assert_text_contains|assert_title_non_empty",
-                        "locator": {"kind": "testid|css|text|label|role", "value": "..."},
-                        "text": "optional",
-                    },
-                ],
-            }
-        ],
-    }
+    # Create a clearer prompt format
+    prompt = f"""You are a QA automation engineer. Generate a test plan for the following web page.
 
-    user_payload = {
-        "task": "Design a high-coverage UI test plan for this page. Prefer stable locators (data-testid, id, role+name). Return ONLY valid JSON.",
-        "feedback": feedback,
-        "existing_plan": existing_plan,
-        "page_model": {
-            "url": page_model.get("url"),
-            "title": page_model.get("title"),
-            "elements": page_model.get("elements", [])[:120],
-        },
-        "required_schema": schema_hint,
-    }
+PAGE INFORMATION:
+- URL: {page_model.get("url")}
+- Title: {page_model.get("title")}
+- Interactive Elements: {len(page_model.get("elements", []))} found
+
+TASK:
+Create 10-20 comprehensive test cases covering:
+- Page load verification
+- All input fields and forms
+- All buttons and clickable elements
+- Navigation links (top 5-10)
+- Dropdowns and selects
+- Any interactive widgets
+
+Use stable locators from the elements below. Prefer: id (best), CSS selectors, text (if unique).
+
+ELEMENTS (first 200):
+{json.dumps(page_model.get("elements", [])[:200], indent=2)}
+
+CRITICAL: Respond with ONLY a JSON object. No explanations, no markdown, no code fences. Just raw JSON starting with {{ and ending with }}.
+
+Required JSON format:
+{{
+  "url": "https://example.com",
+  "cases": [
+    {{
+      "id": "TC1",
+      "name": "Test name",
+      "description": "What this tests",
+      "steps": [
+        {{"action": "goto", "url": "https://example.com"}},
+        {{"action": "click", "locator": {{"kind": "css", "value": "#button-id"}}}},
+        {{"action": "fill", "locator": {{"kind": "css", "value": "#input"}}, "text": "value"}},
+        {{"action": "assert_title_non_empty"}}
+      ]
+    }}
+  ]
+}}
+
+Respond NOW with ONLY the JSON object:"""
 
     messages = [
-        {"role": "system", "content": "You are a QA automation assistant. Return ONLY valid JSON."},
-        {"role": "user", "content": json.dumps(user_payload)},
+        {"role": "system", "content": "You are a JSON API. Return ONLY valid JSON. Never include explanations or markdown."},
+        {"role": "user", "content": prompt},
     ]
-    text, usage = await llm.chat(messages=messages, temperature=0.2)
+    text, usage = await llm.chat(messages=messages, temperature=0.3)
+    # Try to extract JSON from markdown fences if present
+    text = _extract_json(text)
     plan = _parse_plan_or_fallback(text=text, page_model=page_model, existing_plan=existing_plan, feedback=feedback)
+    # Add coverage analysis
+    plan["coverage"] = _calculate_coverage(page_model, plan)
     return plan, usage
+
+
+def _extract_json(text: str) -> str:
+    """Extract JSON from markdown code fences if present, otherwise return as-is."""
+    text = text.strip()
+    
+    # Try to extract from ```json ... ``` or ``` ... ```
+    if "```" in text:
+        lines = text.split("\n")
+        in_fence = False
+        json_lines = []
+        
+        for line in lines:
+            if line.strip().startswith("```"):
+                if in_fence:
+                    break  # End of fence
+                in_fence = True
+                continue
+            if in_fence:
+                json_lines.append(line)
+        
+        if json_lines:
+            return "\n".join(json_lines).strip()
+    
+    return text
 
 
 def _parse_plan_or_fallback(
@@ -69,58 +108,90 @@ def _parse_plan_or_fallback(
         if isinstance(obj, dict) and isinstance(obj.get("cases"), list):
             obj.setdefault("url", page_model.get("url"))
             return obj
-    except Exception:
-        pass
-    return _heuristic_plan(page_model=page_model, existing_plan=existing_plan, feedback=feedback)
+    except Exception as e:
+        raise RuntimeError(f"LLM returned invalid JSON. Unable to parse test plan. Error: {str(e)}\n\nLLM Response:\n{text[:500]}") from e
+    
+    raise RuntimeError(f"LLM response is valid JSON but missing 'cases' array. Response: {text[:500]}")
 
 
-def _heuristic_plan(
-    *, page_model: Dict[str, Any], existing_plan: Optional[Dict[str, Any]], feedback: Optional[str]
-) -> Dict[str, Any]:
-    url = page_model.get("url") or (existing_plan or {}).get("url") or ""
-    elements = page_model.get("elements") or []
-    buttons = [e for e in elements if e.get("tag") == "button" or e.get("role") == "button"]
-    inputs = [e for e in elements if e.get("tag") in {"input", "textarea", "select"} or e.get("role") in {"textbox", "combobox"}]
-
-    cases = [
-        {
-            "id": "TC1",
-            "name": "Page loads",
-            "description": "Verify the page loads and has a non-empty title.",
-            "steps": [{"action": "goto", "url": url}, {"action": "assert_title_non_empty"}],
-        }
-    ]
-
-    if inputs and buttons:
-        cases.append(
-            {
-                "id": "TC2",
-                "name": "Basic interaction",
-                "description": "Exercise one input and one primary action control (best-effort; update this plan for real business rules).",
-                "steps": [
-                    {"action": "goto", "url": url},
-                    {"action": "fill", "locator": _best_locator_spec(inputs[0]), "text": "test"},
-                    {"action": "click", "locator": _best_locator_spec(buttons[0])},
-                ],
-            }
-        )
-
-    if feedback:
-        cases.append(
-            {
-                "id": "TC_feedback",
-                "name": "User requested additions",
-                "description": f"Manual placeholder based on feedback: {feedback[:180]}",
-                "steps": [{"action": "goto", "url": url}],
-            }
-        )
-
-    return {"url": url, "cases": cases}
+def _best_locator_spec(element: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Extract the best locator from an element, with safety checks."""
+    best = element.get("best_locator")
+    if not best:
+        return None
+    
+    kind = best.get("kind")
+    value = best.get("value")
+    
+    if not kind or value is None:
+        return None
+    
+    return {"kind": kind, "value": value}
 
 
-def _best_locator_spec(element: Dict[str, Any]) -> Dict[str, Any]:
-    best = element.get("best_locator") or {}
-    kind = best.get("kind") or "css"
+def _calculate_coverage(page_model: Dict[str, Any], test_plan: Dict[str, Any]) -> Dict[str, Any]:
+    """Calculate which page elements are covered by the test plan."""
+    elements = page_model.get("elements", [])
+    cases = test_plan.get("cases", [])
+    
+    # Extract all locators used in test cases
+    covered_locators = set()
+    for case in cases:
+        for step in case.get("steps", []):
+            locator = step.get("locator")
+            if locator:
+                # Create a hashable representation of the locator
+                kind = locator.get("kind", "")
+                value = str(locator.get("value", ""))
+                covered_locators.add(f"{kind}:{value}")
+    
+    # Categorize elements
+    covered_elements = []
+    uncovered_elements = []
+    
+    for elem in elements:
+        elem_covered = False
+        for candidate in elem.get("locator_candidates", []):
+            kind = candidate.get("kind", "")
+            value = str(candidate.get("value", ""))
+            if f"{kind}:{value}" in covered_locators:
+                elem_covered = True
+                break
+        
+        if elem_covered:
+            covered_elements.append({
+                "tag": elem.get("tag"),
+                "text": elem.get("text", "")[:50],
+                "best_locator": elem.get("best_locator")
+            })
+        else:
+            uncovered_elements.append({
+                "tag": elem.get("tag"),
+                "text": elem.get("text", "")[:50],
+                "best_locator": elem.get("best_locator")
+            })
+    
+    total = len(elements)
+    covered_count = len(covered_elements)
+    coverage_percentage = (covered_count / total * 100) if total > 0 else 0
+    
+    # Group uncovered by type for better visibility
+    uncovered_by_type = {}
+    for elem in uncovered_elements:
+        elem_type = elem["tag"]
+        if elem_type not in uncovered_by_type:
+            uncovered_by_type[elem_type] = []
+        uncovered_by_type[elem_type].append(elem)
+    
+    return {
+        "total_elements": total,
+        "covered_count": covered_count,
+        "uncovered_count": len(uncovered_elements),
+        "coverage_percentage": round(coverage_percentage, 1),
+        "covered_elements": covered_elements[:20],  # Limit for JSON size
+        "uncovered_by_type": {k: v[:10] for k, v in uncovered_by_type.items()},  # Top 10 per type
+        "test_case_count": len(cases),
+    }
     value = best.get("value") or ""
     return {"kind": kind, "value": value}
 

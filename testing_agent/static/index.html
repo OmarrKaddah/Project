@@ -7,81 +7,54 @@
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <div class="app">
-      <header class="header">
-        <div class="title">Web Testing Agent</div>
-        <div class="subtitle">Explore → Design → Implement → Verify (Human-in-the-Loop)</div>
-      </header>
-
-      <main class="grid">
-        <section class="panel">
-          <div class="panel-title">Controls</div>
-          <div class="row">
-            <label class="label" for="url">URL</label>
-            <input id="url" class="input" placeholder="https://example.com" />
-          </div>
-          <div class="buttons">
-            <button id="btnExplore" class="btn primary">Explore</button>
-            <button id="btnDesign" class="btn">Design</button>
-            <button id="btnImplement" class="btn">Implement</button>
-            <button id="btnVerify" class="btn">Verify</button>
-            <button id="btnReset" class="btn danger">Reset</button>
-          </div>
-
-          <div class="panel-title">Metrics</div>
+    <main class="layout">
+      <section class="pane chat-pane">
+        <header>
+          <h1>Testing Agent</h1>
           <div class="metrics">
-            <div>Avg response time: <span id="avgRt">—</span></div>
-            <div>Avg tokens: <span id="avgTokens">—</span></div>
-            <div>Iterations: <span id="iters">—</span></div>
+            <div id="metric-rt">Avg RT: — ms</div>
+            <div id="metric-tokens">Tokens: —</div>
+            <div id="llm-provider" class="llm-provider">LLM: —</div>
+            <div id="status-pill" class="status-pill">Idle</div>
           </div>
-          <div class="panel-title">Recent iterations</div>
-          <div class="mini-table-wrap">
-            <table class="mini-table">
-              <thead>
-                <tr><th>Phase</th><th>ms</th><th>tok</th></tr>
-              </thead>
-              <tbody id="recentRows"></tbody>
-            </table>
-          </div>
-          <div class="muted">Full dashboard: <a href="/metrics" target="_blank" rel="noreferrer">/metrics</a></div>
+        </header>
+        <div id="chat-log" class="chat-log"></div>
+        <form id="chat-form" class="chat-form">
+          <input id="chat-input" placeholder="Ask the agent or give feedback..." autocomplete="off" />
+          <button type="submit">Send</button>
+        </form>
+      </section>
 
-          <div class="panel-title">Test plan (editable JSON)</div>
-          <div class="panel-title">Coverage (test cases)</div>
-          <div class="mini-table-wrap" style="margin-bottom: 10px;">
-            <table class="mini-table">
-              <thead>
-                <tr><th>ID</th><th>Name</th><th>Steps</th></tr>
-              </thead>
-              <tbody id="caseRows"></tbody>
-            </table>
+      <section class="pane live-pane">
+        <header>
+          <h2>Live Browser & Controls</h2>
+          <div class="toolbar">
+            <input id="url-input" placeholder="https://example.com" />
+            <button id="explore-btn">Explore</button>
+            <button id="design-btn">Design</button>
+            <button id="implement-btn">Implement</button>
+            <button id="verify-btn">Verify</button>
+            <button id="reset-btn" class="btn danger">Reset</button>
           </div>
-          <textarea id="plan" class="textarea" spellcheck="false" placeholder="Run Design to populate..."></textarea>
-          <div class="buttons">
-            <button id="btnSavePlan" class="btn">Update plan</button>
+        </header>
+        <div class="browser-view">
+          <div class="section-title">Browser Screenshot</div>
+          <div id="screenshot">Waiting for exploration...</div>
+        </div>
+        <div class="panel-section">
+          <div class="section-title">Test Plan (Editable JSON)</div>
+          <textarea id="plan-editor" class="plan-editor" placeholder="Run Design to populate..."></textarea>
+          <div class="btn-group">
+            <button id="save-plan-btn" class="btn">Update Plan</button>
           </div>
-        </section>
-
-        <section class="panel chat">
-          <div class="panel-title">Chat</div>
-          <div id="messages" class="messages"></div>
-          <div class="composer">
-            <input id="chatInput" class="input" placeholder="Ask the agent or give feedback (e.g., 'Add negative tests')..." />
-            <button id="btnSend" class="btn primary">Send</button>
-          </div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-title">Live browser view</div>
-          <div class="live-wrap">
-            <img id="liveView" class="live" alt="Live browser screenshot (updates during Explore/Verify)" />
-          </div>
-          <div class="panel-title">Agent output</div>
-          <pre id="output" class="pre"></pre>
-          <div class="panel-title">Action log</div>
-          <pre id="actions" class="pre"></pre>
-        </section>
-      </main>
-    </div>
+        </div>
+        <div id="artifacts" class="artifacts">No artifacts yet.</div>
+        <div class="panel-section">
+          <div class="section-title">Action Log</div>
+          <div id="action-log" class="action-log">Ready...</div>
+        </div>
+      </section>
+    </main>
 
     <script src="/static/app.js"></script>
   </body>

@@ -43,7 +43,7 @@ async def verify_plan(
             try:
                 await _run_step(page=page, step=step)
                 await page.wait_for_timeout(250)
-                await page.screenshot(path=str(screenshot_file), full_page=True)
+                await page.screenshot(path=str(screenshot_file), full_page=True, timeout=10000)
                 await ws_send(
                     {
                         "type": "event",
@@ -56,7 +56,7 @@ async def verify_plan(
                 error = repr(e)
                 overall["status"] = "failed"
                 try:
-                    await page.screenshot(path=str(screenshot_file), full_page=True)
+                    await page.screenshot(path=str(screenshot_file), full_page=True, timeout=5000)
                 except Exception:
                     pass
                 await ws_send({"type": "event", "event": "action", "message": f"Step failed: {case_id} #{step_idx} {action}: {error}"})

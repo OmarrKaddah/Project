@@ -41,12 +41,14 @@ class Agent:
         session_dir.mkdir(parents=True, exist_ok=True)
         browser = BrowserManager(artifacts_dir=session_dir)
         llm = LLMClient.from_env()
-        self._sessions[session_id] = SessionState(
+        state = SessionState(
             session_id=session_id,
             artifacts_dir=session_dir,
             browser=browser,
             llm=llm,
         )
+        self._sessions[session_id] = state
+        print(f"[Session {session_id}] Using LLM provider: {llm.provider_name} (model: {llm.model_name})")
         return session_id
 
     async def close_session(self, session_id: str) -> None:
@@ -60,6 +62,14 @@ class Agent:
         state = self._sessions.get(session_id)
         if not state:
             return {"type": "error", "message": "Unknown session. Refresh the page."}
+        
+        # Send LLM provider info on first message
+        if msg.get("type") == "get_session_info":
+            return {
+                "type": "session_info",
+                "llm_provider": state.llm.provider_name,
+                "llm_model": state.llm.model_name,
+            }
 
         msg_type = msg.get("type")
         if msg_type == "command":
@@ -110,7 +120,9 @@ class Agent:
                 if "://" not in url:
                     url = "https://" + url
                 await ws_send({"type": "event", "event": "action", "message": f"Launching browser and navigating to {url}..."})
-                page_model = await explore_page(ws_send=ws_send, browser=state.browser, url=url)
+                page_model, usage = await explore_page(ws_send=ws_send, browser=state.browser, url=url, llm=state.llm)
+                tokens_in += usage.get("tokens_in", 0)
+                tokens_out += usage.get("tokens_out", 0)
                 state.page_model = page_model
                 (state.artifacts_dir / "page_model.json").write_text(json.dumps(page_model, indent=2), encoding="utf-8")
                 screenshot_path = page_model.get("screenshot")
