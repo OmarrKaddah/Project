@@ -20,7 +20,7 @@
         </header>
         <div id="chat-log" class="chat-log"></div>
         <form id="chat-form" class="chat-form">
-          <input id="chat-input" placeholder="Ask the agent or give feedback..." autocomplete="off" />
+          <input id="chat-input" placeholder="Give feedback to modify the test plan (e.g., 'add negative login test cases')..." autocomplete="off" />
           <button type="submit">Send</button>
         </form>
       </section>
@@ -40,13 +40,6 @@
         <div class="browser-view">
           <div class="section-title">Browser Screenshot</div>
           <div id="screenshot">Waiting for exploration...</div>
-        </div>
-        <div class="panel-section">
-          <div class="section-title">Test Plan (Editable JSON)</div>
-          <textarea id="plan-editor" class="plan-editor" placeholder="Run Design to populate..."></textarea>
-          <div class="btn-group">
-            <button id="save-plan-btn" class="btn">Update Plan</button>
-          </div>
         </div>
         <div id="artifacts" class="artifacts">No artifacts yet.</div>
         <div class="panel-section">

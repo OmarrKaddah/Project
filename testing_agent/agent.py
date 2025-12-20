@@ -153,7 +153,7 @@ class Agent:
                 (state.artifacts_dir / "test_plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
                 return {
                     "type": "assistant",
-                    "message": f"Proposed {len(plan.get('cases', []))} test case(s). Edit the JSON plan if needed, then click Implement.",
+                    "message": f"Proposed {len(plan.get('cases', []))} test case(s). Give feedback in chat to modify (e.g., 'add negative test cases'), or proceed to Implement.",
                     "plan_json": plan,
                     "output": plan,
                     "metrics": self._metrics.summary(session_id=state.session_id),
@@ -239,7 +239,7 @@ class Agent:
             )
             return {
                 "type": "assistant",
-                "message": "Updated the plan based on your feedback. Review/edit the JSON plan, then Implement/Verify.",
+                "message": "Updated the plan based on your feedback. Send more feedback to refine further, or proceed to Implement/Verify.",
                 "plan_json": updated,
                 "output": updated,
                 "metrics": self._metrics.summary(session_id=state.session_id),

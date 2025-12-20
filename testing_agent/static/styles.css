@@ -26,7 +26,7 @@ body {
 
 .layout {
   display: grid;
-  grid-template-columns: 1fr 1.2fr;
+  grid-template-columns: 1.2fr 1.5fr;
   gap: 16px;
   padding: 16px;
   min-height: 100vh;
@@ -263,26 +263,6 @@ h2 {
   font-weight: 600;
 }
 
-.plan-editor {
-  width: 100%;
-  min-height: 200px;
-  max-height: 400px;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: #0a1018;
-  color: var(--text);
-  outline: none;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  resize: vertical;
-}
-
-.plan-editor:focus {
-  border-color: rgba(32, 182, 255, 0.6);
-}
-
 .action-log {
   background: #0a1018;
   border: 1px solid var(--border);
@@ -327,6 +307,95 @@ h2 {
 .btn.danger {
   background: rgba(255, 91, 122, 0.2);
   border-color: rgba(255, 91, 122, 0.6);
+}
+
+.test-plan-container {
+  width: 100%;
+}
+
+.test-plan-header h3 {
+  color: var(--text);
+  font-size: 1.2rem;
+  margin: 0 0 1rem 0;
+  font-weight: 600;
+}
+
+.test-case {
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(10, 16, 24, 0.5);
+}
+
+.test-case-title {
+  padding: 0.75rem 1rem;
+  background: rgba(20, 30, 45, 0.8);
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+  color: var(--text);
+  transition: background 0.2s;
+}
+
+.test-case-title:hover {
+  background: rgba(30, 45, 65, 0.9);
+}
+
+.expand-icon {
+  display: inline-block;
+  width: 20px;
+  color: var(--accent);
+  font-size: 0.9rem;
+}
+
+.test-case-details {
+  padding: 1rem;
+}
+
+.test-case-description {
+  color: var(--muted);
+  margin: 0 0 0.75rem 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.test-case-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.test-steps-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.test-steps-table th {
+  background: rgba(32, 182, 255, 0.15);
+  color: var(--accent);
+  padding: 0.5rem;
+  text-align: left;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+}
+
+.test-steps-table td {
+  padding: 0.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+
+.test-steps-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.test-steps-table tbody tr:hover {
+  background: rgba(32, 182, 255, 0.05);
 }
 
 @media (max-width: 960px) {

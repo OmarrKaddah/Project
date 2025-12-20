@@ -7,7 +7,6 @@ const urlInput = document.getElementById("url-input");
 const screenshot = document.getElementById("screenshot");
 const artifacts = document.getElementById("artifacts");
 const actionLog = document.getElementById("action-log");
-const planEditor = document.getElementById("plan-editor");
 const metricRt = document.getElementById("metric-rt");
 const metricTokens = document.getElementById("metric-tokens");
 const statusPill = document.getElementById("status-pill");
@@ -18,7 +17,6 @@ const designBtn = document.getElementById("design-btn");
 const implementBtn = document.getElementById("implement-btn");
 const verifyBtn = document.getElementById("verify-btn");
 const resetBtn = document.getElementById("reset-btn");
-const savePlanBtn = document.getElementById("save-plan-btn");
 
 const controlButtons = [exploreBtn, designBtn, implementBtn, verifyBtn, resetBtn];
 
@@ -139,11 +137,7 @@ function updateArtifacts(output) {
     }
   }
   
-  // Show test plan with coverage
-  if (output.cases) {
-    lines.push(`\nTest Cases: ${output.cases.length}`);
-  }
-  
+  // Show coverage
   if (output.coverage) {
     const cov = output.coverage;
     lines.push(`\nCoverage Analysis:`);
@@ -163,6 +157,112 @@ function updateArtifacts(output) {
   if (output.artifacts_dir) lines.push(`Artifacts: ${output.artifacts_dir}`);
   
   artifacts.textContent = lines.length > 0 ? lines.join("\n") : "No artifacts yet.";
+}
+
+function renderTestPlan(plan) {
+  if (!plan || !plan.cases || plan.cases.length === 0) return;
+  
+  const container = document.createElement("div");
+  container.className = "test-plan-container";
+  
+  const header = document.createElement("div");
+  header.className = "test-plan-header";
+  header.innerHTML = `<h3>Proposed test cases</h3>`;
+  container.appendChild(header);
+  
+  plan.cases.forEach((testCase, index) => {
+    const caseDiv = document.createElement("div");
+    caseDiv.className = "test-case";
+    
+    const titleBar = document.createElement("div");
+    titleBar.className = "test-case-title";
+    titleBar.innerHTML = `<span class="expand-icon">▸</span> ${testCase.name || `Test Case ${index + 1}`}`;
+    
+    const detailsDiv = document.createElement("div");
+    detailsDiv.className = "test-case-details";
+    detailsDiv.style.display = "none";
+    
+    // Build description
+    if (testCase.description) {
+      const desc = document.createElement("p");
+      desc.textContent = testCase.description;
+      desc.className = "test-case-description";
+      detailsDiv.appendChild(desc);
+    }
+    
+    // Show priority and tags
+    if (testCase.priority || testCase.tags) {
+      const meta = document.createElement("div");
+      meta.className = "test-case-meta";
+      if (testCase.priority) meta.innerHTML += `Priority: ${testCase.priority}`;
+      if (testCase.tags && testCase.tags.length > 0) {
+        meta.innerHTML += ` | Tags: ${testCase.tags.join(", ")}`;
+      }
+      detailsDiv.appendChild(meta);
+    }
+    
+    // Build steps table
+    if (testCase.steps && testCase.steps.length > 0) {
+      const table = document.createElement("table");
+      table.className = "test-steps-table";
+      
+      const thead = document.createElement("thead");
+      thead.innerHTML = `
+        <tr>
+          <th>#</th>
+          <th>action</th>
+          <th>element_id</th>
+          <th>value</th>
+          <th>assertion</th>
+          <th>locator_hint</th>
+          <th>note</th>
+        </tr>
+      `;
+      table.appendChild(thead);
+      
+      const tbody = document.createElement("tbody");
+      testCase.steps.forEach((step, stepIdx) => {
+        const row = document.createElement("tr");
+        
+        // Handle different step formats
+        const action = step.action || "";
+        const elementId = step.element_id || "";
+        const value = step.text || step.value || "";
+        const assertion = step.assertion || "";
+        const locator = step.locator ? JSON.stringify(step.locator) : "";
+        const note = step.note || step.url || "";
+        
+        row.innerHTML = `
+          <td>${stepIdx + 1}</td>
+          <td>${action || "-"}</td>
+          <td>${elementId || "-"}</td>
+          <td>${value || "-"}</td>
+          <td>${assertion || "-"}</td>
+          <td>${locator || "-"}</td>
+          <td>${note || "-"}</td>
+        `;
+        tbody.appendChild(row);
+      });
+      table.appendChild(tbody);
+      
+      detailsDiv.appendChild(table);
+    }
+    
+    // Toggle expand/collapse
+    titleBar.addEventListener("click", () => {
+      const isExpanded = detailsDiv.style.display !== "none";
+      detailsDiv.style.display = isExpanded ? "none" : "block";
+      titleBar.querySelector(".expand-icon").textContent = isExpanded ? "▸" : "▾";
+    });
+    
+    caseDiv.appendChild(titleBar);
+    caseDiv.appendChild(detailsDiv);
+    container.appendChild(caseDiv);
+  });
+  
+  // Replace artifacts content with test plan UI
+  artifacts.innerHTML = "";
+  artifacts.appendChild(container);
 }
 
 
@@ -195,10 +295,14 @@ ws.onmessage = (ev) => {
   if (msg.type === "assistant") {
     hideTyping();
     appendMessage("agent", msg.message || "");
-    if (msg.output) updateArtifacts(msg.output);
+    
+    // Display test plan with expandable UI if present
     if (msg.plan_json) {
-      planEditor.value = JSON.stringify(msg.plan_json, null, 2);
+      renderTestPlan(msg.plan_json);
+    } else if (msg.output) {
+      updateArtifacts(msg.output);
     }
+    
     if (msg.metrics) updateMetrics(msg.metrics);
     setIdle();
   }
@@ -267,20 +371,9 @@ resetBtn.addEventListener("click", () => {
   appendMessage("user", "Reset");
   setBusy("Resetting...");
   sendCommand("reset");
-  planEditor.value = "";
   screenshot.innerHTML = "Waiting for exploration...";
   artifacts.textContent = "No artifacts yet.";
   actionLog.textContent = "Ready...";
-});
-
-savePlanBtn.addEventListener("click", () => {
-  try {
-    const json = JSON.parse(planEditor.value);
-    appendMessage("user", "Updated plan");
-    sendCommand("set_plan", { plan_json: json });
-  } catch (e) {
-    appendMessage("agent", "Plan JSON is invalid; fix it and try again.");
-  }
 });
 
 appendMessage("agent", "Session initializing. Paste a URL and click Explore to begin.");
