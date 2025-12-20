@@ -1,5 +1,11 @@
+import asyncio
 import os
+import sys
 from pathlib import Path
+
+# CRITICAL: Set event loop policy FIRST, before any other imports
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
 import uvicorn
 from fastapi import FastAPI, WebSocket

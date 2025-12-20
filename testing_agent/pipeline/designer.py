@@ -27,20 +27,30 @@ PAGE INFORMATION:
 - Interactive Elements: {len(page_model.get("elements", []))} found
 
 TASK:
-Create 10-20 comprehensive test cases covering:
+Create 5-8 essential test cases covering:
 - Page load verification
-- All input fields and forms
-- All buttons and clickable elements
-- Navigation links (top 5-10)
-- Dropdowns and selects
-- Any interactive widgets
+- Critical input fields and forms
+- Main buttons and clickable elements
+- Key navigation links (top 3-5)
+- Most important interactive widgets
 
 Use stable locators from the elements below. Prefer: id (best), CSS selectors, text (if unique).
 
-ELEMENTS (first 200):
-{json.dumps(page_model.get("elements", [])[:200], indent=2)}
+ELEMENTS (first 100):
+{json.dumps(page_model.get("elements", [])[:100], indent=2)}
 
-CRITICAL: Respond with ONLY a JSON object. No explanations, no markdown, no code fences. Just raw JSON starting with {{ and ending with }}.
+SUPPORTED ACTIONS ONLY:
+- goto: Navigate to URL
+- click: Click an element (requires "locator")
+- fill: Fill input field (requires "locator" and "text")
+- assert_title_non_empty: Check page has a title
+- assert_visible: Check element is visible (requires "locator")
+- assert_text_contains: Check element contains text (requires "locator" and "text")
+
+DO NOT USE: assert_title, assert_element_visible, select_option, assert_url_contains, assert_title_equals
+
+CRITICAL: Keep test cases concise. Max 5 steps per test. Use ONLY the 6 supported actions above.
+Use specific locators - avoid text that matches multiple elements.
 
 Required JSON format:
 {{
@@ -49,27 +59,26 @@ Required JSON format:
     {{
       "id": "TC1",
       "name": "Test name",
-      "description": "What this tests",
+      "description": "Brief description",
       "steps": [
         {{"action": "goto", "url": "https://example.com"}},
-        {{"action": "click", "locator": {{"kind": "css", "value": "#button-id"}}}},
-        {{"action": "fill", "locator": {{"kind": "css", "value": "#input"}}, "text": "value"}},
+        {{"action": "click", "locator": {{"kind": "css", "value": "#id"}}}},
         {{"action": "assert_title_non_empty"}}
       ]
     }}
   ]
 }}
 
-Respond NOW with ONLY the JSON object:"""
+Return ONLY the JSON:"""
 
     messages = [
-        {"role": "system", "content": "You are a JSON API. Return ONLY valid JSON. Never include explanations or markdown."},
+        {"role": "system", "content": "You are a JSON API. Return ONLY valid JSON. Be concise. Max 8 test cases. Use ONLY supported actions."},
         {"role": "user", "content": prompt},
     ]
     text, usage = await llm.chat(messages=messages, temperature=0.3)
     # Try to extract JSON from markdown fences if present
     text = _extract_json(text)
-    plan = _parse_plan_or_fallback(text=text, page_model=page_model, existing_plan=existing_plan, feedback=feedback)
+    plan = _parse_plan(text=text, page_model=page_model)
     # Add coverage analysis
     plan["coverage"] = _calculate_coverage(page_model, plan)
     return plan, usage
@@ -100,9 +109,13 @@ def _extract_json(text: str) -> str:
     return text
 
 
-def _parse_plan_or_fallback(
-    *, text: str, page_model: Dict[str, Any], existing_plan: Optional[Dict[str, Any]], feedback: Optional[str]
-) -> Dict[str, Any]:
+def _parse_plan(*, text: str, page_model: Dict[str, Any]) -> Dict[str, Any]:
+    """Parse LLM response into test plan. Raises error if invalid JSON."""
+    # Clean control characters that can break JSON parsing
+    import re
+    # Remove control characters except newline, tab, carriage return
+    text = re.sub(r'[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]', '', text)
+    
     try:
         obj = json.loads(text)
         if isinstance(obj, dict) and isinstance(obj.get("cases"), list):

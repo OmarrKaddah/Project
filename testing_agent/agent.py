@@ -185,7 +185,16 @@ class Agent:
                     plan=state.test_plan,
                     artifacts_dir=state.artifacts_dir,
                     artifacts_root=self._artifacts_dir,
+                    page_model=state.page_model,  # Pass page_model for self-healing
+                    llm=state.llm,  # Pass LLM for AI-powered healing
                 )
+                
+                # Report healing stats
+                healing = report.get("healing_summary", {})
+                if healing.get("total_healing_attempts", 0) > 0:
+                    msg = f"🔧 Self-healed {healing.get('successful_heals', 0)}/{healing.get('total_healing_attempts', 0)} test step(s)"
+                    await ws_send({"type": "event", "event": "action", "message": msg})
+                
                 return {
                     "type": "assistant",
                     "message": f"Verification finished: {report.get('status')}. Artifacts: {report.get('artifacts_dir')}",

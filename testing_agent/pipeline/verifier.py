@@ -19,13 +19,20 @@ async def verify_plan(
     plan: Dict[str, Any],
     artifacts_dir: Path,
     artifacts_root: Path,
+    page_model: Optional[Dict[str, Any]] = None,
+    llm = None,  # Add LLM for intelligent healing
 ) -> Dict[str, Any]:
     page = await browser.start()
     verify_dir = artifacts_dir / "verify"
     verify_dir.mkdir(parents=True, exist_ok=True)
 
     cases = plan.get("cases") or []
-    overall: Dict[str, Any] = {"status": "passed", "cases": [], "artifacts_dir": str(verify_dir)}
+    overall: Dict[str, Any] = {
+        "status": "passed",
+        "cases": [],
+        "artifacts_dir": str(verify_dir),
+        "healing_summary": {"total_healing_attempts": 0, "successful_heals": 0, "failed_heals": 0}
+    }
 
     for case in cases:
         case_id = case.get("id") or "TC"
@@ -43,24 +50,68 @@ async def verify_plan(
             try:
                 await _run_step(page=page, step=step)
                 await page.wait_for_timeout(250)
-                await page.screenshot(path=str(screenshot_file), full_page=True, timeout=10000)
-                await ws_send(
-                    {
-                        "type": "event",
-                        "event": "screenshot",
-                        "url": _artifact_url(artifacts_root=artifacts_root, path=screenshot_file),
-                    }
-                )
-            except Exception as e:
-                status = "failed"
-                error = repr(e)
-                overall["status"] = "failed"
+                
+                # Try to take screenshot, but don't fail the test if it times out
                 try:
-                    await page.screenshot(path=str(screenshot_file), full_page=True, timeout=5000)
+                    await page.screenshot(path=str(screenshot_file), full_page=False, timeout=20000)
+                    await ws_send(
+                        {
+                            "type": "event",
+                            "event": "screenshot",
+                            "url": _artifact_url(artifacts_root=artifacts_root, path=screenshot_file),
+                        }
+                    )
+                except Exception as screenshot_error:
+                    # Screenshot failed, but don't fail the test step
+                    await ws_send({"type": "event", "event": "action", "message": f"⚠️ Screenshot skipped for {case_id} #{step_idx} (timeout)"})
+                    pass
+                    
+            except Exception as e:
+                # Try self-healing if we have page_model and this is a locator-based action
+                if page_model and step.get("locator") and action in ("click", "fill", "assert_visible", "assert_text_contains"):
+                    await ws_send({"type": "event", "event": "action", "message": f"⚠️ Step failed, attempting AI-powered self-healing..."})
+                    overall["healing_summary"]["total_healing_attempts"] += 1
+                    
+                    healed, new_locator, heal_error = await _try_heal_locator(
+                        page=page, step=step, page_model=page_model, ws_send=ws_send, llm=llm, error=str(e)
+                    )
+                    
+                    if healed and new_locator:
+                        # Retry with healed locator
+                        step["locator"] = new_locator
+                        try:
+                            await _run_step(page=page, step=step)
+                            overall["healing_summary"]["successful_heals"] += 1
+                            status = "healed"
+                            error = f"Original error: {repr(e)}. Healed with: {new_locator}"
+                            await ws_send({"type": "event", "event": "action", "message": f"✓ Self-healed {case_id} #{step_idx}"})
+                            await page.wait_for_timeout(250)
+                            await page.screenshot(path=str(screenshot_file), full_page=False, timeout=20000)
+                        except Exception as heal_ex:
+                            status = "failed"
+                            error = f"Healing failed: {repr(heal_ex)}"
+                            overall["healing_summary"]["failed_heals"] += 1
+                            overall["status"] = "failed"
+                            await ws_send({"type": "event", "event": "action", "message": f"✗ Healing failed: {case_id} #{step_idx}"})
+                    else:
+                        status = "failed"
+                        error = repr(e)
+                        overall["healing_summary"]["failed_heals"] += 1
+                        overall["status"] = "failed"
+                        await ws_send({"type": "event", "event": "action", "message": f"Step failed: {case_id} #{step_idx} {action}: {error}"})
+                else:
+                    status = "failed"
+                    error = repr(e)
+                    overall["status"] = "failed"
+                    await ws_send({"type": "event", "event": "action", "message": f"Step failed: {case_id} #{step_idx} {action}: {error}"})
+                
+                try:
+                    await page.screenshot(path=str(screenshot_file), full_page=False, timeout=10000)
                 except Exception:
                     pass
-                await ws_send({"type": "event", "event": "action", "message": f"Step failed: {case_id} #{step_idx} {action}: {error}"})
-                break
+                
+                if status == "failed":
+                    break
             finally:
                 ended = time.perf_counter()
                 case_result["steps"].append(
@@ -136,3 +187,142 @@ def _artifact_url(*, artifacts_root: Path, path: Path) -> str:
         return "/artifacts/" + rel.as_posix()
     except Exception:
         return ""
+
+
+async def _try_heal_locator(
+    *, page, step: Dict[str, Any], page_model: Dict[str, Any], ws_send: JsonSend, llm=None, error: str = ""
+) -> tuple[bool, Optional[Dict[str, Any]], Optional[str]]:
+    """
+    Attempt to heal a failing locator using AI + alternative locators from page_model.
+    Returns: (success, new_locator, error_message)
+    """
+    original_locator = step.get("locator")
+    if not original_locator:
+        return False, None, "No locator in step"
+    
+    # Step 1: Use LLM to analyze the failure and suggest better locators
+    if llm:
+        await ws_send({"type": "event", "event": "action", "message": "🤖 Asking AI to analyze the failure..."})
+        
+        # Get current page content for LLM analysis
+        page_content = await page.content()
+        
+        # Find the element in page_model
+        target_element = None
+        for elem in page_model.get("elements", []):
+            if elem.get("best_locator") == original_locator:
+                target_element = elem
+                break
+        
+        candidates_info = []
+        if target_element:
+            candidates = target_element.get("locator_candidates", [])
+            candidates_info = [
+                f"{c.get('locator', {}).get('kind')}={c.get('locator', {}).get('value')} (score: {c.get('score', 0)})"
+                for c in candidates[:10]  # Top 10
+            ]
+        
+        prompt = f"""A test step failed. Help identify the best locator to fix it.
+
+FAILED STEP:
+- Action: {step.get('action')}
+- Failed Locator: {original_locator.get('kind')}={original_locator.get('value')}
+- Error: {error}
+
+AVAILABLE ALTERNATIVE LOCATORS (from exploration):
+{chr(10).join(candidates_info) if candidates_info else 'None available'}
+
+CURRENT PAGE SNIPPET (first 3000 chars):
+{page_content[:3000]}
+
+TASK:
+1. Analyze why the original locator failed
+2. Recommend the BEST alternative locator from the list above
+3. If none are good, suggest a NEW locator based on the page HTML
+
+Respond in JSON format:
+{{
+  "analysis": "Why it failed",
+  "recommended_locator": {{"kind": "css|text|testid|role", "value": "..."}},
+  "confidence": "high|medium|low",
+  "reasoning": "Why this locator is better"
+}}"""
+
+        try:
+            messages = [
+                {"role": "system", "content": "You are a web testing expert. Analyze test failures and suggest optimal locators."},
+                {"role": "user", "content": prompt}
+            ]
+            response, _ = await llm.chat(messages=messages, temperature=0.2)
+            
+            # Parse LLM response
+            import re
+            response = re.sub(r'[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]', '', response)
+            if "```json" in response:
+                response = response.split("```json")[1].split("```")[0].strip()
+            elif "```" in response:
+                response = response.split("```")[1].split("```")[0].strip()
+            
+            import json
+            llm_suggestion = json.loads(response)
+            
+            recommended = llm_suggestion.get("recommended_locator")
+            if recommended and recommended.get("kind") and recommended.get("value"):
+                await ws_send({
+                    "type": "event",
+                    "event": "action",
+                    "message": f"🤖 AI suggests: {recommended.get('kind')}={recommended.get('value')} ({llm_suggestion.get('confidence', 'unknown')} confidence)"
+                })
+                
+                # Try the LLM's recommendation
+                try:
+                    test_locator = _locator(page, recommended)
+                    await test_locator.wait_for(state="attached", timeout=2000)
+                    await ws_send({"type": "event", "event": "action", "message": "✓ AI recommendation worked!"})
+                    return True, recommended, None
+                except Exception as e:
+                    await ws_send({"type": "event", "event": "action", "message": f"✗ AI recommendation failed: {str(e)[:100]}"})
+        
+        except Exception as llm_error:
+            await ws_send({"type": "event", "event": "action", "message": f"⚠️ AI analysis failed: {str(llm_error)[:100]}"})
+    
+    # Step 2: Fall back to trying all candidates from page_model
+    target_element = None
+    for elem in page_model.get("elements", []):
+        if elem.get("best_locator") == original_locator:
+            target_element = elem
+            break
+    
+    if not target_element:
+        return False, None, "Element not found in page_model"
+    
+    # Get all locator candidates sorted by score
+    candidates = target_element.get("locator_candidates", [])
+    if not candidates:
+        return False, None, "No alternative locators available"
+    
+    # Sort by score descending
+    sorted_candidates = sorted(candidates, key=lambda x: x.get("score", 0), reverse=True)
+    
+    await ws_send({"type": "event", "event": "action", "message": f"Trying {len(sorted_candidates)} alternative locators..."})
+    
+    # Try each candidate
+    for idx, candidate in enumerate(sorted_candidates, 1):
+        try:
+            locator_spec = candidate.get("locator")
+            if not locator_spec or locator_spec == original_locator:
+                continue
+            
+            # Test if this locator works
+            test_locator = _locator(page, locator_spec)
+            await test_locator.wait_for(state="attached", timeout=2000)
+            
+            # Found a working locator!
+            await ws_send({"type": "event", "event": "action", "message": f"✓ Alternative {idx}: {locator_spec.get('kind')}={locator_spec.get('value')}"})
+            return True, locator_spec, None
+            
+        except Exception as e:
+            continue
+    
+    return False, None, "All alternative locators failed"
+
