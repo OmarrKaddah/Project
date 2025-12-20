@@ -1,0 +1,12 @@
+python=C:\university\Fall 2025\Generative AI\genproject\.venv\Scripts\python.exe
+cwd=C:\university\Fall 2025\Generative AI\genproject\runs\2b8211721e\workdir
+cmd=C:\university\Fall 2025\Generative AI\genproject\.venv\Scripts\python.exe -m pytest -q -p _phase4_plugin --junitxml=C:\university\Fall 2025\Generative AI\genproject\runs\2b8211721e\artifacts\junit.xml
+timeout_s=300
+exit_code=3221225786
+duration_s=0.09
+
+=== stdout (truncated) ===
+
+
+=== stderr (truncated) ===
+
