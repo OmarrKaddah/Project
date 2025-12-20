@@ -5,7 +5,7 @@ from collections import Counter
 from typing import Any
 
 from backend.llm.huggingface_router import HuggingFaceRouterClient, LLMJsonError, LLMUsage
-from backend.models.page_model import PageElement, PageModel
+from backend.models.page_model import PageModel
 from backend.models.test_plan import CoverageSummary, TestCase, TestPlan, TestStep
 
 """
@@ -15,8 +15,7 @@ This module turns a Phase 1 `PageModel` (ground truth elements + locator candida
 into a Phase 2 `TestPlan` (a set of logical test cases and steps).
 
 Implementation approach:
-- Prefer using an LLM (Hugging Face Router) when configured
-- Fall back to deterministic heuristics when the LLM is unavailable or produces invalid output
+- Requires LLM (Hugging Face Router) to be configured and available
 """
 
 
@@ -106,54 +105,41 @@ def generate_test_plan(
     *,
     page_model: PageModel,
     feedback: str | None = None,
-    max_cases: int = 8,
     llm: HuggingFaceRouterClient | None = None,
     current_plan: TestPlan | None = None,
 ) -> tuple[TestPlan, dict[str, Any]]:
     """
     Produce a Phase 2 test plan for a given explored page.
+    
+    The number of test cases is dynamic and determined by the LLM to maximize element coverage.
 
     Returns:
     - `TestPlan` (structured test cases and steps)
     - metadata dict (token usage, provider/model, and optional `llm_error`)
+    
+    Raises:
+    - Exception if LLM is not configured or fails to generate a valid plan
     """
     llm = llm or HuggingFaceRouterClient()
 
-    if llm.is_configured():
-        try:
-            plan, usage = _generate_with_llm(
-                llm=llm,
-                page_model=page_model,
-                feedback=feedback,
-                max_cases=max_cases,
-                current_plan=current_plan,
-            )
-            plan = _sanitize_plan(plan, page_model)
-            plan.coverage = _coverage_from_cases(page_model, plan.cases)
-            return plan, {
-                "tokens_used": usage.total_tokens,
-                "provider": "huggingface_router",
-                "model": llm.model,
-            }
-        except Exception as e:
-            llm_error = str(e)
-            if isinstance(e, LLMJsonError):
-                preview = (e.raw_text or "").strip().replace("\r", "")
-                if len(preview) > 800:
-                    preview = preview[:800] + "…"
-                llm_error = f"{llm_error}\n\nRaw output preview:\n{preview}"
-            plan = _generate_heuristic(page_model=page_model, max_cases=max_cases)
-            plan.coverage = _coverage_from_cases(page_model, plan.cases)
-            return plan, {
-                "tokens_used": 0,
-                "provider": "heuristic_fallback",
-                "model": llm.model,
-                "llm_error": llm_error,
-            }
+    if not llm.is_configured():
+        raise RuntimeError(
+            "LLM is not configured. Test plan generation requires a configured LLM provider."
+        )
 
-    plan = _generate_heuristic(page_model=page_model, max_cases=max_cases)
+    plan, usage = _generate_with_llm(
+        llm=llm,
+        page_model=page_model,
+        feedback=feedback,
+        current_plan=current_plan,
+    )
+    plan = _sanitize_plan(plan, page_model)
     plan.coverage = _coverage_from_cases(page_model, plan.cases)
-    return plan, {"tokens_used": 0, "provider": "heuristic", "model": None}
+    return plan, {
+        "tokens_used": usage.total_tokens,
+        "provider": "huggingface_router",
+        "model": llm.model,
+    }
 
 
 def _generate_with_llm(
@@ -161,7 +147,6 @@ def _generate_with_llm(
     llm: HuggingFaceRouterClient,
     page_model: PageModel,
     feedback: str | None,
-    max_cases: int,
     current_plan: TestPlan | None,
 ) -> tuple[TestPlan, LLMUsage]:
     """
@@ -175,7 +160,8 @@ def _generate_with_llm(
         "The JSON must match the provided schema. Do not invent elements.\n"
         "Use the provided element_id values when referencing elements.\n"
         "Keep the plan practical for Playwright + Python.\n"
-        "Be concise: avoid null fields, keep steps short, and limit each test to ~3-6 steps."
+        "Be concise: avoid null fields, keep steps short, and limit each test to ~3-6 steps.\n"
+        "Generate as many test cases as needed to maximize coverage of the provided elements."
     )
 
     schema = {
@@ -207,7 +193,6 @@ def _generate_with_llm(
     elements = _elements_for_llm(page_model, limit=140)
     user = {
         "page": {"url": page_model.url, "title": page_model.title},
-        "max_cases": max_cases,
         "elements": elements,
         "current_plan": (current_plan.model_dump() if current_plan else None),
         "feedback": feedback or "",
@@ -217,6 +202,8 @@ def _generate_with_llm(
             "Try to cover a variety of roles (button/link/textbox/checkbox/select).",
             "Each test case should list covered_element_ids and include steps.",
             "Omit optional fields if you would otherwise set them to null.",
+            "Create as many test cases as necessary to maximize element coverage.",
+            "Aim to cover ALL provided elements with comprehensive test scenarios.",
         ],
         "schema": schema,
     }
@@ -256,7 +243,6 @@ def _generate_with_llm(
     # Ensure URL/title are always present
     plan.url = plan.url or page_model.url
     plan.title = plan.title or page_model.title
-    plan.cases = plan.cases[: max(1, max_cases)]
 
     return plan, usage_total
 
@@ -281,117 +267,3 @@ def _sanitize_plan(plan: TestPlan, page_model: PageModel) -> TestPlan:
     return plan
 
 
-def _pick(elements: list[PageElement], *, role: str | None = None, tag: str | None = None) -> PageElement | None:
-    """Pick the first element matching a role or tag (used by heuristic planner)."""
-    for e in elements:
-        if role and e.role == role:
-            return e
-        if tag and e.tag == tag:
-            return e
-    return None
-
-
-def _step(action: str, el: PageElement | None, *, value: str | None = None, assertion: str | None = None, note: str | None = None) -> TestStep:
-    """Create a single test step referencing an element (if provided)."""
-    return TestStep(
-        action=action,
-        element_id=(el.element_id if el else None),
-        locator_hint=(_preferred_locator(el.locators) if el else None),
-        value=value,
-        assertion=assertion,
-        note=note,
-    )
-
-
-def _generate_heuristic(*, page_model: PageModel, max_cases: int) -> TestPlan:
-    """
-    Deterministic fallback plan generator.
-
-    It attempts to cover a few common UX primitives:
-    - smoke visibility
-    - link clicking
-    - typing in a textbox
-    - toggling checkbox/radio
-    - selecting a dropdown option
-    """
-    elements = page_model.elements
-    button = _pick(elements, role="button") or _pick(elements, tag="button")
-    link = _pick(elements, role="link") or _pick(elements, tag="a")
-    textbox = _pick(elements, role="textbox") or _pick(elements, tag="input")
-    checkbox = _pick(elements, role="checkbox")
-    select = _pick(elements, tag="select")
-
-    cases: list[TestCase] = []
-
-    smoke_steps = [
-        _step(
-            "assert_visible",
-            button or link or textbox,
-            note="Representative control should be visible",
-        ),
-    ]
-    cases.append(
-        TestCase(
-            id="tc_001",
-            title="Smoke: page renders and key control visible",
-            description="Basic smoke validation to ensure the page is interactive.",
-            priority=1,
-            tags=["smoke"],
-            covered_element_ids=[e.element_id for e in [button, link, textbox] if e],
-            steps=smoke_steps,
-        )
-    )
-
-    if link:
-        cases.append(
-            TestCase(
-                id="tc_002",
-                title="Navigation: link is clickable",
-                description="Validate a primary link can be clicked (navigation if applicable).",
-                priority=2,
-                tags=["navigation"],
-                covered_element_ids=[link.element_id],
-                steps=[_step("click", link)],
-            )
-        )
-
-    if textbox:
-        cases.append(
-            TestCase(
-                id="tc_003",
-                title="Form: input accepts typing",
-                description="Validate typing into a textbox works.",
-                priority=2,
-                tags=["form"],
-                covered_element_ids=[textbox.element_id],
-                steps=[_step("type", textbox, value="test value")],
-            )
-        )
-
-    if checkbox:
-        cases.append(
-            TestCase(
-                id="tc_004",
-                title="Control: checkbox can be toggled",
-                description="Validate checkbox can be clicked/toggled.",
-                priority=3,
-                tags=["control"],
-                covered_element_ids=[checkbox.element_id],
-                steps=[_step("click", checkbox)],
-            )
-        )
-
-    if select:
-        cases.append(
-            TestCase(
-                id="tc_005",
-                title="Control: select dropdown can be used",
-                description="Validate a select control can be changed.",
-                priority=3,
-                tags=["control"],
-                covered_element_ids=[select.element_id],
-                steps=[_step("select", select, value="(choose an option)")],
-            )
-        )
-
-    return TestPlan(url=page_model.url, title=page_model.title, cases=cases[:max_cases])

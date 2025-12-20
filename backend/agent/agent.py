@@ -102,7 +102,6 @@ class TestingAgent:
         plan, meta = generate_test_plan(
             page_model=page_model,
             feedback=feedback,
-            max_cases=max_cases,
             llm=llm,
             current_plan=parsed_current_plan,
         )

@@ -124,7 +124,7 @@ def handle_user_input(user_input: str):
     st.session_state.messages.append({"role": "assistant", "content": agent_reply})
 
 
-def handle_design_request(*, feedback: str | None, max_cases: int, use_llm: bool):
+def handle_design_request(*, feedback: str | None, use_llm: bool):
     start_time = time.time()
     try:
         add_log("Agent", "Calling backend /agent/design")
@@ -133,7 +133,6 @@ def handle_design_request(*, feedback: str | None, max_cases: int, use_llm: bool
                 f"{BACKEND_URL}/agent/design",
                 json={
                     "feedback": feedback or "",
-                    "max_cases": int(max_cases),
                     "use_llm": bool(use_llm),
                     "current_plan": st.session_state.last_test_plan,
                 },
@@ -350,26 +349,121 @@ if "last_autofix" not in st.session_state:
 st.markdown(
     """
     <style>
+      :root {
+        color-scheme: dark;
+        --app-bg: #0b1220;
+        --app-surface: #0f172a;
+        --app-surface-2: #0b1220;
+        --app-text: #e5e7eb;
+        --app-muted: #94a3b8;
+        --app-border: #1f2a44;
+        --app-accent: #22c55e;
+        --app-accent-soft: rgba(34, 197, 94, 0.15);
+        --app-accent-2: #38bdf8;
+      }
+      .stApp {
+        background: radial-gradient(1200px 800px at 20% -10%, #101a2e 0%, var(--app-bg) 55%);
+        color: var(--app-text);
+      }
+      .stApp header {
+        background: var(--app-bg);
+      }
+      .block-container {
+        padding-top: 2rem;
+      }
+      .stMarkdown,
+      .stText,
+      .stCaption,
+      .stSubheader,
+      .stHeader,
+      .stMetricLabel {
+        color: var(--app-text);
+      }
+      .stCaption,
+      .stMetricDelta,
+      .stMarkdown p {
+        color: var(--app-muted);
+      }
+      .stTabs [data-baseweb="tab"] {
+        background: transparent;
+        border-color: transparent;
+        color: var(--app-text);
+      }
+      .stTabs [data-baseweb="tab"][aria-selected="true"] {
+        background: rgba(56, 189, 248, 0.12);
+        border-color: var(--app-border);
+        color: var(--app-text);
+      }
+      .stTextInput input,
+      .stTextArea textarea,
+      .stNumberInput input,
+      .stSelectbox select {
+        background: #0b1326;
+        color: var(--app-text);
+        border: 1px solid var(--app-border);
+      }
+      .stTextInput input::placeholder,
+      .stTextArea textarea::placeholder {
+        color: #7081a8;
+      }
+      .stSlider [data-baseweb="slider"] {
+        color: var(--app-text);
+      }
+      .stCheckbox,
+      .stRadio,
+      .stToggleSwitch {
+        color: var(--app-text);
+      }
+      .stButton > button,
+      .stDownloadButton > button {
+        background: #13213a;
+        color: #ffffff;
+        border: 1px solid #1f2a44;
+        box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.12) inset;
+      }
+      .stButton > button:hover,
+      .stDownloadButton > button:hover {
+        border-color: #2b3a5a;
+      }
+      .stButton > button[kind="primary"] {
+        background: #0f766e;
+        border-color: #14b8a6;
+        box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.25) inset;
+      }
+      .stButton > button[kind="primary"]:hover {
+        filter: brightness(1.05);
+      }
+      .stDataFrame, .stTable {
+        background: var(--app-surface);
+        border: 1px solid var(--app-border);
+      }
+      .stChatMessage,
+      [data-testid="stChatMessage"] {
+        background: var(--app-surface);
+        border: 1px solid var(--app-border);
+        border-radius: 12px;
+        padding: 0.25rem 0.75rem;
+      }
       .app-subtitle {
         text-align: center;
-        color: #6b7280;
+        color: var(--app-muted);
         margin-top: -0.25rem;
       }
       .tag {
         display: inline-block;
         padding: 0.1rem 0.45rem;
         border-radius: 999px;
-        border: 1px solid rgba(99, 102, 241, 0.35);
-        background: rgba(99, 102, 241, 0.08);
-        color: rgb(79, 70, 229);
+        border: 1px solid rgba(34, 197, 94, 0.35);
+        background: rgba(34, 197, 94, 0.12);
+        color: #86efac;
         font-size: 0.75rem;
         margin-right: 0.4rem;
       }
       .soft-card {
-        border: 1px solid rgba(148, 163, 184, 0.35);
+        border: 1px solid #1b2a48;
         border-radius: 12px;
         padding: 0.75rem 0.85rem;
-        background: rgba(2, 6, 23, 0.02);
+        background: rgba(10, 18, 34, 0.85);
       }
       .mono {
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -547,18 +641,17 @@ with left_col:
             st.warning("Phase 2 requires Phase 1 exploration first.")
         else:
             with st.expander("Design settings", expanded=True):
-                settings_col1, settings_col2 = st.columns([2, 1])
-                feedback = settings_col1.text_area(
+                feedback = st.text_area(
                     "Goals / feedback to refine the plan",
                     placeholder="Example: Focus on login form validation and error states. Prioritize critical flows.",
                     height=100,
                 )
-                max_cases = settings_col2.slider("Max cases", min_value=3, max_value=15, value=8, step=1)
+                st.info("Test cases will be generated dynamically to maximize element coverage.")
 
                 llm_col1, llm_col2 = st.columns([1, 1])
                 use_llm = llm_col1.checkbox("Use Hugging Face LLM", value=True)
                 if llm_col2.button("Generate / Refine Plan", type="primary", use_container_width=True):
-                    handle_design_request(feedback=feedback, max_cases=max_cases, use_llm=use_llm)
+                    handle_design_request(feedback=feedback, use_llm=use_llm)
                     st.rerun()
 
             plan = st.session_state.last_test_plan

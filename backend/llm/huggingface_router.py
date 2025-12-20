@@ -164,15 +164,45 @@ def _post_json_with_optional_response_format_retry(
     try:
         response.raise_for_status()
         return response.json()
-    except httpx.HTTPStatusError:
+    except httpx.HTTPStatusError as e:
+        # Provide helpful error messages for common authentication issues
+        if e.response.status_code == 403:
+            raise RuntimeError(
+                "Hugging Face API authentication failed (403 Forbidden). "
+                "Please verify your HF_TOKEN in .env is valid and has access to the model. "
+                f"Model: {payload.get('model', 'unknown')}"
+            ) from e
+        elif e.response.status_code == 401:
+            raise RuntimeError(
+                "Hugging Face API authentication failed (401 Unauthorized). "
+                "Please check your HF_TOKEN in .env is set correctly."
+            ) from e
+        
+        # Original retry logic for response_format issues
         if response_format is None or response.status_code not in (400, 422):
             raise
 
     payload_no_format = dict(payload)
     payload_no_format.pop("response_format", None)
     response = client.post(url, headers=headers, json=payload_no_format)
-    response.raise_for_status()
-    return response.json()
+    
+    try:
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPStatusError as e:
+        # Provide helpful error messages for authentication issues on retry too
+        if e.response.status_code == 403:
+            raise RuntimeError(
+                "Hugging Face API authentication failed (403 Forbidden). "
+                "Please verify your HF_TOKEN in .env is valid and has access to the model. "
+                f"Model: {payload.get('model', 'unknown')}"
+            ) from e
+        elif e.response.status_code == 401:
+            raise RuntimeError(
+                "Hugging Face API authentication failed (401 Unauthorized). "
+                "Please check your HF_TOKEN in .env is set correctly."
+            ) from e
+        raise
 
 
 def _extract_json_object(text: str) -> dict[str, Any]:
