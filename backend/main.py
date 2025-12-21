@@ -1,5 +1,5 @@
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
@@ -26,7 +26,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
 
 @app.get("/health")
 def health_check():
@@ -62,12 +61,28 @@ def reset_agent():
 @app.post("/agent/design")
 def design_tests(payload: dict):
     feedback = payload.get("feedback")
-    max_cases = int(payload.get("max_cases", 8) or 8)
     use_llm = bool(payload.get("use_llm", True))
     current_plan = payload.get("current_plan")
-    return agent.design(
-        feedback=feedback, max_cases=max_cases, use_llm=use_llm, current_plan=current_plan
-    )
+    try:
+        return agent.design(
+            feedback=feedback, use_llm=use_llm, current_plan=current_plan
+        )
+    except RuntimeError as e:
+        # Catch configuration and LLM errors and return proper HTTP error
+        error_msg = str(e)
+        if "authentication" in error_msg.lower() or "403" in error_msg or "401" in error_msg:
+            raise HTTPException(
+                status_code=503,
+                detail=f"LLM service unavailable: {error_msg}"
+            )
+        elif "not configured" in error_msg.lower():
+            raise HTTPException(
+                status_code=503,
+                detail=f"LLM service not configured: {error_msg}"
+            )
+        raise HTTPException(status_code=500, detail=f"Test design failed: {error_msg}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Test design failed: {str(e)}")
 
 
 @app.post("/agent/implement")

@@ -27,8 +27,18 @@ class PlaywrightRunner:
     def explore(self, url: str):
         self.start()
 
-        self._page.goto(url, timeout=60000, wait_until="domcontentloaded")
-        self._page.wait_for_load_state("networkidle")
+        try:
+            self._page.goto(url, timeout=60000, wait_until="domcontentloaded")
+            # Try to wait for network idle, but don't fail if it times out
+            try:
+                self._page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:
+                # If network idle times out, just proceed - page is already loaded
+                pass
+        except Exception as e:
+            # If goto fails completely, re-raise with more context
+            raise RuntimeError(f"Failed to navigate to {url}: {str(e)}") from e
+        
         return self._page
 
     def screenshot_bytes(self, *, full_page: bool = False) -> bytes | None:

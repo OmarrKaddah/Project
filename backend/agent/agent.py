@@ -4,6 +4,8 @@ import base64
 import time
 from urllib.parse import urlparse
 
+from langfuse import observe
+
 from backend.browser.playwright_runner import PlaywrightRunner
 from backend.agent.explorer import PageExplorer
 from backend.agent.test_designer import generate_test_plan
@@ -11,6 +13,7 @@ from backend.agent.code_generator import generate_playwright_code
 from backend.agent.verifier import run_verification
 from backend.agent.autofix import analyze_failures, patch_tests_with_llm
 from backend.llm.huggingface_router import HuggingFaceRouterClient
+from backend.llm.langfuse_client import is_langfuse_enabled
 
 
 class TestingAgent:
@@ -24,6 +27,7 @@ class TestingAgent:
             self._runner = None
         self.session_state = {}
 
+    @observe(name="test_generation_run")
     def run(self, user_input: str):
         # Phase 1 only: URL exploration
         parsed = urlparse(user_input)
@@ -37,12 +41,32 @@ class TestingAgent:
 
         if self._runner is None:
             self._runner = PlaywrightRunner(headless=False)
-        explorer = PageExplorer()
+        
+        llm = HuggingFaceRouterClient()
+        explorer = PageExplorer(llm=llm)
 
         start = time.time()
-        page = self._runner.explore(user_input)
+        
+        try:
+            page = self._runner.explore(user_input)
+        except Exception as e:
+            return {
+                "error": f"Failed to load page: {str(e)}",
+                "phase": "explore"
+            }
 
-        page_model = explorer.explore_page(page)
+        try:
+            page_model, meta = explorer.explore_page(page)
+        except RuntimeError as e:
+            return {
+                "error": f"Exploration failed: {str(e)}",
+                "phase": "explore"
+            }
+        except Exception as e:
+            return {
+                "error": f"Unexpected error during exploration: {str(e)}",
+                "phase": "explore"
+            }
 
         self.session_state["page_model"] = page_model
 
@@ -65,15 +89,19 @@ class TestingAgent:
             "screenshot_b64_jpeg": screenshot_b64,
             "metrics": {
                 "response_time_s": elapsed_s,
-                "tokens_used": 0,
+                "tokens_used": int(meta.get("tokens_used", 0) or 0),
+            },
+            "llm": {
+                "provider": meta.get("provider"),
+                "model": meta.get("model"),
             },
         }
 
+    @observe(name="phase_2_design")
     def design(
         self,
         *,
         feedback: str | None = None,
-        max_cases: int = 8,
         use_llm: bool = True,
         current_plan: dict | None = None,
     ):
@@ -102,7 +130,6 @@ class TestingAgent:
         plan, meta = generate_test_plan(
             page_model=page_model,
             feedback=feedback,
-            max_cases=max_cases,
             llm=llm,
             current_plan=parsed_current_plan,
         )
@@ -120,6 +147,7 @@ class TestingAgent:
             },
         }
 
+    @observe(name="phase_3_implement")
     def implement(
         self,
         *,
@@ -158,6 +186,7 @@ class TestingAgent:
             "llm": {"provider": meta.provider, "model": meta.model, "error": meta.llm_error},
         }
 
+    @observe(name="phase_4_verify")
     def verify(
         self,
         *,
@@ -204,6 +233,7 @@ class TestingAgent:
             "metrics": {"response_time_s": elapsed_s, "tokens_used": 0},
         }
 
+    @observe(name="phase_4_autofix")
     def autofix_verify(
         self,
         *,

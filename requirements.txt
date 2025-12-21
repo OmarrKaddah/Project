@@ -43,6 +43,7 @@ orjson>=3.9.15
 # ===============================
 psutil>=5.9.8
 tqdm>=4.66.2
+langfuse>=2.0.0
 
 # ===============================
 # Optional (Visualization / Debug)

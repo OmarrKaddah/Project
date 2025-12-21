@@ -12,8 +12,7 @@ from backend.models.test_plan import TestCase, TestPlan, TestStep
 
 LOCATOR_PRIORITY: tuple[str, ...] = (
     "testid",
-    "datatest",
-    "id",
+    "datatest",    "data-qa",    "id",
     "playwright_get_by_role",
     "aria-label",
     "name",
@@ -137,7 +136,7 @@ def _locator_expr_for_element(element: dict[str, Any]) -> str:
 
     if key == "xpath":
         return f"page.locator({json.dumps('xpath=' + val)})"
-    if key in ("testid", "datatest", "id", "aria-label", "name", "css_path", "href"):
+    if key in ("testid", "datatest", "data-qa", "id", "aria-label", "name", "css_path", "href"):
         return f"page.locator({json.dumps(val)})"
     if key == "playwright_get_by_role":
         m = _GET_BY_ROLE_RE.match(val.strip())
@@ -316,15 +315,20 @@ def _generate_with_llm(
         "Return ONLY valid JSON (no markdown) with keys: artifacts (list), entrypoint (string), notes (list).\n"
         "Each artifact: {filename, content, language}. Keep filenames under tests/.\n"
         "Use pytest style. Do not hallucinate elements; use element_id references and locator hints.\n"
+        "IMPORTANT: When elements have _duplicate_warning, prefer data-qa attributes or use form context for disambiguation. "
+        "Follow any _test_guidance instructions. If _form_context is present, consider using filter(has_text=...) or locator('form') chains. "
+        "Prioritize locators in this order: testid, datatest, data-qa, id, then role-based.\n"
         "Keep code runnable and minimal."
     )
 
+    # Include all element attributes, especially enhanced context from exploration phase
     elements = {e.element_id: e.model_dump() for e in page_model.elements}
     payload = {
         "page": {"url": base_url or page_model.url, "title": page_model.title},
         "headless": headless,
         "cases": [c.model_dump() for c in cases],
         "elements": elements,
+        "notes": "Elements may have _duplicate_warning, _test_guidance, _form_context, and _opens_new_tab attributes to help with disambiguation.",
     }
     user = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 

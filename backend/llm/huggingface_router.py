@@ -19,6 +19,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from langfuse import observe
+
+from .langfuse_client import is_langfuse_enabled, get_langfuse_client
 
 DEFAULT_BASE_URL = "https://router.huggingface.co/v1"
 DEFAULT_MODEL = "Qwen/Qwen3-Coder-480B-A35B-Instruct"
@@ -132,16 +135,87 @@ class HuggingFaceRouterClient:
 
         Raises `LLMJsonError` if parsing fails.
         """
-        content, usage = self.chat_completion(
-            system=system,
-            user=user,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            response_format=JSON_OBJECT_RESPONSE_FORMAT,
-        )
+        # Track with Langfuse if enabled (with strict timeout to prevent blocking)
+        generation = None
         try:
-            return _extract_json_object(content), usage
+            langfuse_client = get_langfuse_client()
+            if langfuse_client:
+                import threading
+                def create_generation():
+                    nonlocal generation
+                    generation = langfuse_client.start_observation(
+                        as_type="generation",
+                        name="llm_chat_json",
+                        model=self.model,
+                        input=[
+                            {"role": "system", "content": system},
+                            {"role": "user", "content": user},
+                        ],
+                        metadata={
+                            "temperature": temperature,
+                            "max_tokens": max_tokens,
+                            "response_format": "json_object",
+                        },
+                    )
+                
+                # Run Langfuse creation in thread with 2s timeout
+                thread = threading.Thread(target=create_generation)
+                thread.daemon = True
+                thread.start()
+                thread.join(timeout=2.0)
+        except Exception:
+            generation = None
+        
+        content = ""
+        try:
+            content, usage = self.chat_completion(
+                system=system,
+                user=user,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                response_format=JSON_OBJECT_RESPONSE_FORMAT,
+            )
+            
+            parsed_json = _extract_json_object(content)
+            
+            # Update Langfuse in background thread (non-blocking)
+            if generation:
+                def update_langfuse():
+                    try:
+                        generation.update(
+                            output=parsed_json,
+                            usage={
+                                "input": usage.prompt_tokens,
+                                "output": usage.completion_tokens,
+                                "total": usage.total_tokens,
+                            },
+                        )
+                        generation.end()
+                    except Exception:
+                        pass
+                
+                thread = threading.Thread(target=update_langfuse)
+                thread.daemon = True
+                thread.start()
+            
+            return parsed_json, usage
+            
         except Exception as e:
+            # Log error to Langfuse (background, non-blocking)
+            if generation:
+                def log_error():
+                    try:
+                        generation.update(level="ERROR", status_message=str(e))
+                        generation.end()
+                    except Exception:
+                        pass
+                
+                thread = threading.Thread(target=log_error)
+                thread.daemon = True
+                thread.start()
+            
+            if isinstance(e, LLMJsonError):
+                raise
             raise LLMJsonError(f"LLM did not return valid JSON: {e}", raw_text=content) from e
 
 
@@ -164,15 +238,45 @@ def _post_json_with_optional_response_format_retry(
     try:
         response.raise_for_status()
         return response.json()
-    except httpx.HTTPStatusError:
+    except httpx.HTTPStatusError as e:
+        # Provide helpful error messages for common authentication issues
+        if e.response.status_code == 403:
+            raise RuntimeError(
+                "Hugging Face API authentication failed (403 Forbidden). "
+                "Please verify your HF_TOKEN in .env is valid and has access to the model. "
+                f"Model: {payload.get('model', 'unknown')}"
+            ) from e
+        elif e.response.status_code == 401:
+            raise RuntimeError(
+                "Hugging Face API authentication failed (401 Unauthorized). "
+                "Please check your HF_TOKEN in .env is set correctly."
+            ) from e
+        
+        # Original retry logic for response_format issues
         if response_format is None or response.status_code not in (400, 422):
             raise
 
     payload_no_format = dict(payload)
     payload_no_format.pop("response_format", None)
     response = client.post(url, headers=headers, json=payload_no_format)
-    response.raise_for_status()
-    return response.json()
+    
+    try:
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPStatusError as e:
+        # Provide helpful error messages for authentication issues on retry too
+        if e.response.status_code == 403:
+            raise RuntimeError(
+                "Hugging Face API authentication failed (403 Forbidden). "
+                "Please verify your HF_TOKEN in .env is valid and has access to the model. "
+                f"Model: {payload.get('model', 'unknown')}"
+            ) from e
+        elif e.response.status_code == 401:
+            raise RuntimeError(
+                "Hugging Face API authentication failed (401 Unauthorized). "
+                "Please check your HF_TOKEN in .env is set correctly."
+            ) from e
+        raise
 
 
 def _extract_json_object(text: str) -> dict[str, Any]:
