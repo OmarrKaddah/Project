@@ -332,7 +332,7 @@ def _generate_with_llm(
     }
     user = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
-    obj, usage = llm.chat_json(system=system, user=user, temperature=0.05, max_tokens=2600)
+    obj, usage = llm.chat_json(system=system, user=user, temperature=0.2, max_tokens=2600)
     result = ImplementationResult.model_validate(obj)
 
     result.artifacts = [
