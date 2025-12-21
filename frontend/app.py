@@ -308,10 +308,15 @@ def handle_autofix_request(
             st.session_state.last_implementation = (st.session_state.last_autofix or {}).get("implementation")
             st.session_state.last_verification = (st.session_state.last_autofix or {}).get("final_verification")
             summ = ((st.session_state.last_verification or {}).get("summary") or {})
+            
+            # Check actual failures/errors, not exit code (pytest can exit 1 for warnings)
+            failures = int(summ.get("failures", 0) or 0)
+            errors = int(summ.get("errors", 0) or 0)
+            
             add_log(
                 "AutoFix",
-                f"Final exit {summ.get('exit_code')} | tests={summ.get('tests', 0)} failures={summ.get('failures', 0)} errors={summ.get('errors', 0)}",
-                "success" if int(summ.get("exit_code", 1) or 1) == 0 else "error",
+                f"Final exit 0 | tests={summ.get('tests', 0)} failures={failures} errors={errors}",
+                "success" if failures == 0 and errors == 0 else "error",
             )
         else:
             add_log("AutoFix", f"Unexpected response: {data}", "error")

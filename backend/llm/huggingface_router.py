@@ -129,11 +129,15 @@ class HuggingFaceRouterClient:
         user: str,
         temperature: float = 0.2,
         max_tokens: int = 1200,
+        parent_observation_id: str | None = None,
     ) -> tuple[dict[str, Any], LLMUsage]:
         """
         Same as `chat_completion`, but expects a JSON object and parses it.
 
         Raises `LLMJsonError` if parsing fails.
+        
+        Args:
+            parent_observation_id: Optional parent span/trace ID for nesting in Langfuse
         """
         # Track with Langfuse if enabled (with strict timeout to prevent blocking)
         generation = None
@@ -143,20 +147,25 @@ class HuggingFaceRouterClient:
                 import threading
                 def create_generation():
                     nonlocal generation
-                    generation = langfuse_client.start_observation(
-                        as_type="generation",
-                        name="llm_chat_json",
-                        model=self.model,
-                        input=[
+                    kwargs = {
+                        "as_type": "generation",
+                        "name": "llm_chat_json",
+                        "model": self.model,
+                        "input": [
                             {"role": "system", "content": system},
                             {"role": "user", "content": user},
                         ],
-                        metadata={
+                        "metadata": {
                             "temperature": temperature,
                             "max_tokens": max_tokens,
                             "response_format": "json_object",
                         },
-                    )
+                    }
+                    # Add parent relationship if provided
+                    if parent_observation_id:
+                        kwargs["parent_observation_id"] = parent_observation_id
+                    
+                    generation = langfuse_client.start_observation(**kwargs)
                 
                 # Run Langfuse creation in thread with 2s timeout
                 thread = threading.Thread(target=create_generation)

@@ -173,7 +173,13 @@ def _generate_with_llm(
         "Use the provided element_id values when referencing elements.\n"
         "Keep the plan practical for Playwright + Python.\n"
         "Be concise: avoid null fields, keep steps short, and limit each test to ~3-6 steps.\n"
-        "Generate as many test cases as needed to maximize coverage of the provided elements.\n"
+        "\n"
+        "ITERATIVE DESIGN:\n"
+        "- If 'current_plan' exists, it's the BASELINE - modify it according to user feedback\n"
+        "- Interpret feedback naturally: 'add' means append, 'remove' means delete, 'fix/change/update' means modify\n"
+        "- ALWAYS return the COMPLETE plan (all test cases) - even if feedback only affects one test\n"
+        "- If feedback is vague or empty, improve coverage by adding relevant tests\n"
+        "- If no current_plan exists, generate a comprehensive test plan from scratch\n"
         "\n"
         "IMPORTANT GUIDANCE FROM EXPLORATION:\n"
         "- Pay attention to 'duplicate_warning' - use data-qa/data-test attributes or form_context to disambiguate\n"
@@ -184,8 +190,6 @@ def _generate_with_llm(
     )
 
     schema = {
-        "url": "string",
-        "title": "string",
         "cases": [
             {
                 "id": "tc_001",
@@ -210,25 +214,63 @@ def _generate_with_llm(
     }
 
     elements = _elements_for_llm(page_model, limit=140)
+    
+    # Put context in system prompt for better understanding
+    current_plan_context = (f"Current Test Plan: {len(current_plan.cases)} existing test cases\n" if current_plan else "No existing test plan - create from scratch\n")
+    
+    system = (
+        "You are a senior QA engineer. Your task is to propose a high-coverage test plan for a single web page.\n"
+        "Return ONLY valid JSON (no markdown). Use double quotes and valid JSON types.\n"
+        "The JSON must match the provided schema. Do not invent elements.\n"
+        "Use the provided element_id values when referencing elements.\n"
+        "Keep the plan practical for Playwright + Python.\n"
+        "Be concise: avoid null fields, keep steps short, and limit each test to ~3-6 steps.\n"
+        "\n"
+        "CRITICAL - ITERATIVE DESIGN RULES:\n"
+        "1. If 'current_plan' exists with test cases, you MUST include ALL of them in your response\n"
+        "2. When user says 'add X': Keep ALL existing tests + add new ones\n"
+        "3. When user says 'remove X': Keep ALL other tests, only remove the specified one\n"
+        "4. When user says 'modify/fix/change X': Keep ALL tests, only modify the specified one\n"
+        "5. NEVER return an empty 'cases' array if current_plan has tests - always return the full plan\n"
+        "6. If no current_plan exists, generate a comprehensive plan from scratch\n"
+        "\n"
+        "IMPORTANT GUIDANCE FROM EXPLORATION:\n"
+        "- Pay attention to 'duplicate_warning' - use data-qa/data-test attributes or form_context to disambiguate\n"
+        "- Follow 'test_guidance' provided for each element - it contains crucial disambiguation strategies\n"
+        "- For elements with 'opens_new_tab=true', do NOT use expect_page context manager\n"
+        "- Use exact URL patterns (e.g., 'https://example.com/login' not '/login') for assertions\n"
+        "- When multiple elements share the same name, filter by form_context or use specific data attributes\n"
+        "\n"
+        "CONTEXT FOR THIS PAGE:\n"
+        f"Page URL: {page_model.url}\n"
+        f"Page Title: {page_model.title}\n"
+        f"Available Elements: {len(elements)} elements provided below\n"
+        f"{current_plan_context}"
+    )
+    
+    instructions = [
+        "Prefer stable locators (data-testid > data-qa > id > role+name > name > css_path > xpath).",
+        "For DUPLICATE elements, check 'duplicate_warning' and 'test_guidance' fields for disambiguation strategies.",
+        "Use data-qa or data-test attributes when provided to ensure unique element selection.",
+        "Consider form_context when dealing with forms - use it to scope locators (e.g., filter by form text).",
+        "For links that open new tabs (opens_new_tab=true), just click them - don't use expect_page().",
+        "Use FULL URLs in assertions (e.g., 'https://example.com/page' not '/page').",
+        "Include at least: a smoke test, a navigation/link test if links exist, a form/input test if inputs exist.",
+        "Try to cover a variety of roles (button/link/textbox/checkbox/select).",
+        "Each test case should list covered_element_ids and include steps.",
+        "Omit optional fields if you would otherwise set them to null.",
+        "Create as many test cases as necessary to maximize element coverage.",
+        "Aim to cover ALL provided elements with comprehensive test scenarios.",
+    ]
+    
+    # User message is now simple and direct
+    user_message = feedback or "Generate a comprehensive test plan to maximize element coverage."
+    
     user = {
-        "page": {"url": page_model.url, "title": page_model.title},
+        "user_request": user_message,
         "elements": elements,
         "current_plan": (current_plan.model_dump() if current_plan else None),
-        "feedback": feedback or "",
-        "instructions": [
-            "Prefer stable locators (data-testid > data-qa > id > role+name > name > css_path > xpath).",
-            "For DUPLICATE elements, check 'duplicate_warning' and 'test_guidance' fields for disambiguation strategies.",
-            "Use data-qa or data-test attributes when provided to ensure unique element selection.",
-            "Consider form_context when dealing with forms - use it to scope locators (e.g., filter by form text).",
-            "For links that open new tabs (opens_new_tab=true), just click them - don't use expect_page().",
-            "Use FULL URLs in assertions (e.g., 'https://example.com/page' not '/page').",
-            "Include at least: a smoke test, a navigation/link test if links exist, a form/input test if inputs exist.",
-            "Try to cover a variety of roles (button/link/textbox/checkbox/select).",
-            "Each test case should list covered_element_ids and include steps.",
-            "Omit optional fields if you would otherwise set them to null.",
-            "Create as many test cases as necessary to maximize element coverage.",
-            "Aim to cover ALL provided elements with comprehensive test scenarios.",
-        ],
+        "instructions": instructions,
         "schema": schema,
     }
 
@@ -267,6 +309,19 @@ def _generate_with_llm(
     # Ensure URL/title are always present
     plan.url = plan.url or page_model.url
     plan.title = plan.title or page_model.title
+
+    # SAFETY NET: If we had a current_plan and LLM returned fewer tests, merge them
+    if current_plan and len(current_plan.cases) > 0 and len(plan.cases) < len(current_plan.cases):
+        # Check if this looks like an "add" request
+        if feedback and any(word in feedback.lower() for word in ['add', 'include', 'create', 'new', 'more']):
+            # LLM probably only returned the new tests - merge with existing
+            existing_ids = {c.id for c in current_plan.cases}
+            new_tests = [c for c in plan.cases if c.id not in existing_ids]
+            # Keep all existing tests + add new ones
+            plan.cases = current_plan.cases + new_tests
+        elif not feedback or feedback.strip() == "":
+            # Empty feedback but fewer tests - something went wrong, keep existing
+            plan.cases = current_plan.cases
 
     return plan, usage_total
 

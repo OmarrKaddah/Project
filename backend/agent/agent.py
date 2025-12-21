@@ -27,7 +27,7 @@ class TestingAgent:
             self._runner = None
         self.session_state = {}
 
-    @observe(name="test_generation_run")
+    @observe(name="phase_1_explore", capture_input=False, capture_output=False)
     def run(self, user_input: str):
         # Phase 1 only: URL exploration
         parsed = urlparse(user_input)
@@ -97,7 +97,7 @@ class TestingAgent:
             },
         }
 
-    @observe(name="phase_2_design")
+    @observe(name="phase_2_design", capture_input=False, capture_output=False)
     def design(
         self,
         *,
@@ -147,7 +147,7 @@ class TestingAgent:
             },
         }
 
-    @observe(name="phase_3_implement")
+    @observe(name="phase_3_implement", capture_input=False, capture_output=False)
     def implement(
         self,
         *,
@@ -186,7 +186,7 @@ class TestingAgent:
             "llm": {"provider": meta.provider, "model": meta.model, "error": meta.llm_error},
         }
 
-    @observe(name="phase_4_verify")
+    @observe(name="phase_4_verify", capture_input=False, capture_output=False)
     def verify(
         self,
         *,
@@ -233,7 +233,7 @@ class TestingAgent:
             "metrics": {"response_time_s": elapsed_s, "tokens_used": 0},
         }
 
-    @observe(name="phase_4_autofix")
+    @observe(name="phase_4_autofix", capture_input=False, capture_output=False)
     def autofix_verify(
         self,
         *,
