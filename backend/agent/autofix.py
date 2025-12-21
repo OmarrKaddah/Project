@@ -87,16 +87,32 @@ def patch_tests_with_llm(
 
     system = (
         "You are a senior QA engineer fixing Playwright+pytest tests.\n"
-        "Your job: explain why tests failed and patch ONLY the test code (under tests/) to make tests robust.\n"
-        "Do NOT change the web app. Do NOT add paid dependencies. Prefer stable locators and explicit waits.\n"
-        "Return ONLY valid JSON (no markdown) shaped like:\n"
+        "\n"
+        "CRITICAL - OUTPUT FORMAT:\n"
+        "- Return ONLY a valid JSON object (no markdown, no code blocks)\n"
+        "- Use double quotes, no trailing commas\n"
+        "- Start with { and end with }\n"
+        "\n"
+        "YOUR TASK:\n"
+        "1. Analyze the test failures provided in the findings\n"
+        "2. MODIFY the test code to fix the failures\n"
+        "3. Return the CORRECTED test files under tests/\n"
+        "4. Explain your changes in the 'notes' field\n"
+        "\n"
+        "IMPORTANT:\n"
+        "- You MUST actually change the code to fix failures - do not return unchanged code\n"
+        "- Add proper waits: expect(...).to_be_visible(), to_have_url(), etc.\n"
+        "- Fix locators if they're wrong or brittle\n"
+        "- Add skip markers with pytest.mark.skip(reason='...') if site blocks automation\n"
+        "- Do NOT change the web app - only fix the tests\n"
+        "- Keep changes minimal but effective\n"
+        "\n"
+        "JSON SCHEMA:\n"
         "{\n"
-        '  "artifacts": [{"filename":"tests/...", "content":"...", "language":"python|markdown"}],\n'
+        '  "artifacts": [{"filename":"tests/...", "content":"<full fixed code>", "language":"python"}],\n'
         '  "entrypoint": "pytest -q",\n'
-        '  "notes": ["..."]\n'
-        "}\n"
-        "If a test is failing because the site blocks automation (captcha/consent), explain and make the test skip with a clear reason.\n"
-        "Keep changes minimal and readable."
+        '  "notes": ["Explain what you fixed and why"]\n'
+        "}"
     )
 
     payload: dict[str, Any] = {
@@ -120,11 +136,13 @@ def patch_tests_with_llm(
     user = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
     try:
-        obj, usage = llm.chat_json(system=system, user=user, temperature=0.2, max_tokens=2600)
+        obj, usage = llm.chat_json(system=system, user=user, temperature=0.2, max_tokens=4000)
     except LLMJsonError as e:
         preview = (e.raw_text or "").strip().replace("\r", "")
         if len(preview) > 800:
             preview = preview[:800] + "…"
+        elif not preview:
+            preview = "(empty response)"
         raise RuntimeError(f"LLM returned invalid JSON.\n\nRaw output preview:\n{preview}") from e
 
     patched = PatchResponseModel.model_validate(obj)
@@ -133,7 +151,11 @@ def patch_tests_with_llm(
         a for a in patched.artifacts if a.filename.replace("\\", "/").startswith("tests/")
     ]
     if not patched.artifacts:
-        raise ValueError("LLM did not return any test artifacts under tests/")
+        raise ValueError(
+            f"LLM did not return any test artifacts under tests/. "
+            f"Response had {len(obj.get('artifacts', []))} total artifacts. "
+            f"Notes: {patched.notes[:200] if patched.notes else 'none'}"
+        )
 
     merged = _merge_artifacts(implementation, patched.artifacts)
     return merged, PatchMeta(provider="huggingface_router", model=llm.model, tokens_used=usage.total_tokens)

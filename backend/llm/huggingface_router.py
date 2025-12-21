@@ -61,7 +61,7 @@ class HuggingFaceRouterClient:
         api_key: str | None = None,
         base_url: str | None = None,
         model: str | None = None,
-        timeout_s: float = 60.0,
+        timeout_s: float = 180.0,  # Increased to 3 minutes for large models
     ):
         self.api_key = api_key or os.environ.get("HF_TOKEN")
         resolved_base_url = base_url or os.environ.get("HF_BASE_URL") or DEFAULT_BASE_URL
@@ -185,6 +185,10 @@ class HuggingFaceRouterClient:
                 response_format=JSON_OBJECT_RESPONSE_FORMAT,
             )
             
+            # Check if content is empty or whitespace-only
+            if not content or not content.strip():
+                raise ValueError("LLM returned empty response")
+            
             parsed_json = _extract_json_object(content)
             
             # Update Langfuse in background thread (non-blocking)
@@ -305,7 +309,12 @@ def _extract_json_object(text: str) -> dict[str, Any]:
         if obj is not None:
             return obj
 
-    raise ValueError("LLM did not return valid JSON object")
+    # If we reach here, all parsing failed - provide helpful debug info
+    preview = stripped[:500] if len(stripped) > 500 else stripped
+    raise ValueError(
+        f"LLM did not return valid JSON object. "
+        f"Response preview (first 500 chars):\n{preview}"
+    )
 
 
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")

@@ -220,11 +220,18 @@ def _generate_with_llm(
     
     system = (
         "You are a senior QA engineer. Your task is to propose a high-coverage test plan for a single web page.\n"
-        "Return ONLY valid JSON (no markdown). Use double quotes and valid JSON types.\n"
-        "The JSON must match the provided schema. Do not invent elements.\n"
-        "Use the provided element_id values when referencing elements.\n"
-        "Keep the plan practical for Playwright + Python.\n"
-        "Be concise: avoid null fields, keep steps short, and limit each test to ~3-6 steps.\n"
+        "\n"
+        "CRITICAL - OUTPUT FORMAT:\n"
+        "- Return ONLY a valid JSON object (no markdown, no code blocks, no explanation)\n"
+        "- Use double quotes for strings, no trailing commas\n"
+        "- The JSON must exactly match the provided schema\n"
+        "- Start your response with { and end with }\n"
+        "\n"
+        "REQUIREMENTS:\n"
+        "- Do not invent elements - only use provided element_id values\n"
+        "- Use the provided element_id values when referencing elements.\n"
+        "- Keep the plan practical for Playwright + Python.\n"
+        "- Be concise: avoid null fields, keep steps short, and limit each test to ~3-6 steps.\n"
         "\n"
         "CRITICAL - ITERATIVE DESIGN RULES:\n"
         "1. If 'current_plan' exists with test cases, you MUST include ALL of them in your response\n"
@@ -279,7 +286,7 @@ def _generate_with_llm(
     usage_total = LLMUsage()
     try:
         obj, usage = llm.chat_json(
-            system=system, user=user_json, temperature=0.2, max_tokens=2200
+            system=system, user=user_json, temperature=0.2, max_tokens=4000
         )
         usage_total = LLMUsage(
             prompt_tokens=usage_total.prompt_tokens + usage.prompt_tokens,
@@ -296,7 +303,7 @@ def _generate_with_llm(
             {"invalid_output": e.raw_text, "schema": schema}, ensure_ascii=False
         )
         obj, usage = llm.chat_json(
-            system=repair_system, user=repair_user, temperature=0.0, max_tokens=2200
+            system=repair_system, user=repair_user, temperature=0.0, max_tokens=4000
         )
         usage_total = LLMUsage(
             prompt_tokens=usage_total.prompt_tokens + usage.prompt_tokens,
