@@ -226,6 +226,8 @@ def _generate_with_llm(
             "Try to cover a variety of roles (button/link/textbox/checkbox/select).",
             "Each test case should list covered_element_ids and include steps.",
             "Omit optional fields if you would otherwise set them to null.",
+            "Create as many test cases as necessary to maximize element coverage.",
+            "Aim to cover ALL provided elements with comprehensive test scenarios.",
         ],
         "schema": schema,
     }
